@@ -288,5 +288,6 @@ cd /opt/futuranext/futuranext_portal
 | "O WhatsApp da empresa está desconectado" | Reconecte em **Ferramentas › WhatsApp** |
 | "Este cliente pediu para não receber mensagens" | O contato respondeu SAIR, PARAR, STOP ou CANCELAR (opt-out do WhatsApp FuturaNext) |
 | Etiquetas não aparecem | Número precisa ser WhatsApp **Business**. Confira o C6 (`DATABASE_SAVE_DATA_LABELS`) e `docker logs --tail 80 futuranext-whatsapp-worker-1` |
+| Etiqueta aplicada antes de 30/11/2026 (18h) não aparece | Até o commit desta correção, a Evolution descartava os eventos de etiqueta quando chegavam junto com atualizações de status (`DATABASE_SAVE_MESSAGE_UPDATE` do `.env` da imagem). No celular, edite a etiqueta (ex.: troque a cor) e retire e aplique de novo na conversa |
 | PDF não chega ao cliente | `kind = 'document'` em `whatsapp.messages` com `status`/`error_code`. Limite de 512 KB por PDF |
 | `password authentication failed for user "cotacao_app"` | Repita o último comando do C5 e recrie a cotação |

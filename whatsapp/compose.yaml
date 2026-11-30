@@ -94,6 +94,10 @@ services:
       DATABASE_SAVE_DATA_CONTACTS: 'false'
       DATABASE_SAVE_DATA_CHATS: 'false'
       DATABASE_SAVE_DATA_HISTORIC: 'false'
+      # O .env embutido na imagem liga este valor. Sem as mensagens salvas, cada atualização de status
+      # falha no Prisma e a Evolution descarta o lote inteiro de eventos, inclusive LABELS_ASSOCIATION
+      # e LABELS_EDIT: etiquetas aplicadas no celular não chegavam à FuturaNext.
+      DATABASE_SAVE_MESSAGE_UPDATE: 'false'
       # Etiquetas do WhatsApp Business: permite a sincronização por /label/findLabels.
       DATABASE_SAVE_DATA_LABELS: 'true'
       LANGUAGE: pt-BR
