@@ -203,12 +203,9 @@ class BotHandler:
         if next_state == ConversationState.COTACAO_PROCESSANDO:
             return self._process_quotation(phone, conversation_flow.get_conversation_data(phone), response)
 
+        # As alterações ficam só no log: o cliente já vê os dados atualizados no resumo.
         if alteracoes:
-            texto_alteracoes = "\n".join(
-                [f"🔄 Atualizado {a}" for a in alteracoes]
-            )
-
-            response = texto_alteracoes + "\n\n" + response
+            logger.info("Dados atualizados pelo cliente: %s", "; ".join(alteracoes))
 
         # Enviar resposta
         self._send_response(phone, response)

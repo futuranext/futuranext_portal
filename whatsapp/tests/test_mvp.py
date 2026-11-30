@@ -110,6 +110,18 @@ def test_worker_success_is_sent_not_delivered(bot, rt, work):
     rt.provider.send_text.assert_awaited_once()
 
 
+def test_send_interval_waits_only_the_interval(bot, rt, work):
+    bot.post('/api/v1/messages/send', json=PAYLOAD).json()
+    second = bot.post('/api/v1/messages/send', json={**PAYLOAD, 'idempotency_key': 'test-2'}).json()
+    work(dispatch_one)
+    work(dispatch_one)
+    [doc] = rt.pg.sql('SELECT * FROM whatsapp.messages WHERE id = %s', (second['id'],))
+    assert (doc['status'], doc['error_code']) == ('retry_wait', 'OPERATIONAL_LIMIT')
+    # Antes esperava 60 s; agora só o intervalo entre envios do número (padrão 5 s).
+    assert doc['due_at'] <= now() + timedelta(seconds=rt.config.send_interval_seconds + 1)
+    assert rt.provider.send_text.await_count == 1
+
+
 def test_timeout_is_unknown_and_not_retried(bot, rt, work):
     result = bot.post('/api/v1/messages/send', json=PAYLOAD).json()
     rt.provider.send_text.side_effect = ProviderError('TIMEOUT', uncertain=True)

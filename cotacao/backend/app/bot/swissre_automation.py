@@ -48,7 +48,7 @@ class SwissReAutomation:
         headers,
         payload,
         tentativas=4,
-        timeout_segundos=60,
+        timeout_segundos=120,
         contexto=None
     ):
         tempos_espera = [10, 20, 40, 60]
@@ -1564,7 +1564,7 @@ class SwissReAutomation:
                 headers=headers,
                 payload=payload_doc,
                 tentativas=4,
-                timeout_segundos=60,
+                timeout_segundos=120,
                 contexto={
                     "contractNumber": contractNumber,
                     "issuanceId": issuanceId,

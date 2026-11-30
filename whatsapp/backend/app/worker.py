@@ -95,12 +95,18 @@ async def dispatch_one(rt):
     if state['connection'] != 'connected':
         await finish('retry_wait', 'NOT_CONNECTED', due_at=now() + timedelta(seconds=30))
         return
-    try:
-        await rt.limit(f'send-instance:{doc["instance_id"]}', 1, rt.config.send_interval_seconds)
-        await rt.limit(f'send-day:{tenant}:{now().date()}', rt.config.daily_send_limit, 86400)
-    except HTTPException as exc:
-        await finish('retry_wait', 'OPERATIONAL_LIMIT', due_at=now() + timedelta(seconds=60 if exc.status_code == 429 else 10))
-        return
+    # Intervalo entre envios do mesmo número: a mensagem seguinte (ex.: texto logo após o PDF do bot)
+    # espera só o intervalo. Limite diário da empresa: nova tentativa a cada minuto.
+    for key, maximum, window, wait in (
+            (f'send-instance:{doc["instance_id"]}', 1, rt.config.send_interval_seconds,
+             rt.config.send_interval_seconds),
+            (f'send-day:{tenant}:{now().date()}', rt.config.daily_send_limit, 86400, 60)):
+        try:
+            await rt.limit(key, maximum, window)
+        except HTTPException as exc:
+            await finish('retry_wait', 'OPERATIONAL_LIMIT',
+                         due_at=now() + timedelta(seconds=wait if exc.status_code == 429 else 10))
+            return
     async with rt.db.tx() as conn:
         # Nova consulta logo antes do envio: um opt-out pode ter chegado durante as verificações.
         if not await recipient_allowed(conn, tenant, doc['phone_hash']):
