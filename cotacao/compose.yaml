@@ -58,7 +58,11 @@ services:
       <<: *health
       test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health/ready', timeout=4)"]
 
+  # Desligado por padrão: o bot da Equinos roda no computador da empresa (RPA_Cotacao_de_Seguro_V1.0)
+  # e lê a mesma fila cotacao.inbound_events. Só um consumidor por vez. Para o bot rodar aqui:
+  # pare o bot local e use `docker compose --profile worker up -d`.
   worker:
+    profiles: [worker]
     image: ${COTACAO_IMAGE:?Informe COTACAO_IMAGE com a tag do commit}
     restart: unless-stopped
     command: [python, -m, app.worker]

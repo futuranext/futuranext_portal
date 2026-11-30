@@ -36,12 +36,12 @@ export default function Dashboard() {
   useEffect(() => { load(); const t = setInterval(load, 30000); return () => clearInterval(t) }, [])
 
   const cards = [
-    { label: 'Total Clientes', value: stats.total_clients, icon: Users, color: 'bg-blue-500', filter: 'all' },
-    { label: 'Atendidos pelo Bot', value: stats.bot_handled, icon: Bot, color: 'bg-green-500', filter: 'bot' },
-    { label: 'Atendidos por Humano', value: stats.human_handled, icon: UserCheck, color: 'bg-purple-500', filter: 'human' },
-    { label: 'Aguardando Humano', value: stats.human_needed, icon: AlertTriangle, color: 'bg-amber-500', filter: 'waiting' },
-    { label: 'Cotações Concluídas', value: stats.quotations_completed, icon: FileCheck, color: 'bg-emerald-500', filter: 'completed' },
-    { label: 'Conversas Hoje', value: stats.today_conversations, icon: Clock, color: 'bg-indigo-500', filter: 'today' },
+    { label: 'Total Clientes', value: stats.total_clients, icon: Users, color: 'bg-primary-50 text-primary-600', filter: 'all' },
+    { label: 'Atendidos pelo Bot', value: stats.bot_handled, icon: Bot, color: 'bg-primary-50 text-primary-600', filter: 'bot' },
+    { label: 'Atendidos por Humano', value: stats.human_handled, icon: UserCheck, color: 'bg-primary-50 text-primary-600', filter: 'human' },
+    { label: 'Aguardando Humano', value: stats.human_needed, icon: AlertTriangle, color: 'bg-amber-50 text-amber-700', filter: 'waiting' },
+    { label: 'Cotações Concluídas', value: stats.quotations_completed, icon: FileCheck, color: 'bg-primary-50 text-primary-600', filter: 'completed' },
+    { label: 'Conversas Hoje', value: stats.today_conversations, icon: Clock, color: 'bg-primary-50 text-primary-600', filter: 'today' },
   ]
 
   // Percentuais de participação em relação a contatos únicos.
@@ -62,7 +62,7 @@ export default function Dashboard() {
               const Icon = c.icon
               return (
                 <button type="button" key={c.label} onClick={() => goTo('/conversations', { filter: c.filter })} aria-label={`Ver conversas: ${c.label}`} className="w-full text-left bg-white rounded-xl shadow-sm border border-slate-200 p-6 flex items-center gap-4 hover:border-primary-400 hover:shadow-md focus:outline-none focus:ring-2 focus:ring-primary-500 transition-all cursor-pointer">
-                  <div className={`${c.color} w-12 h-12 rounded-lg flex items-center justify-center text-white`}><Icon size={24} /></div>
+                  <div className={`${c.color} w-12 h-12 rounded-lg flex items-center justify-center`}><Icon size={24} /></div>
                   <div>
                     <p className="text-2xl font-bold text-slate-900">{c.value}</p>
                     <p className="text-sm text-slate-500">{c.label}</p>
@@ -77,8 +77,8 @@ export default function Dashboard() {
               <h3 className="text-lg font-semibold text-slate-900 mb-4">Atendimentos por canal</h3>
               <div className="space-y-4">
                 {[
-                  { label: 'Bot', val: stats.bot_handled, cls: 'bg-green-500' },
-                  { label: 'Humano', val: stats.human_handled, cls: 'bg-purple-500' },
+                  { label: 'Bot', val: stats.bot_handled, cls: 'bg-primary-500' },
+                  { label: 'Humano', val: stats.human_handled, cls: 'bg-slate-800' },
                 ].map((b) => (
                   <div key={b.label}>
                     <div className="flex justify-between text-sm mb-1">
@@ -100,8 +100,8 @@ export default function Dashboard() {
                 {[
                   { label: 'Concluídas', val: stats.quotations_completed, cls: 'bg-green-100 text-green-700' },
                   { label: 'Falhas', val: stats.quotations_failed, cls: 'bg-red-100 text-red-700' },
-                  { label: 'Por Bot', val: stats.quotations_by_bot, cls: 'bg-blue-100 text-blue-700' },
-                  { label: 'Por Humano', val: stats.quotations_by_human, cls: 'bg-purple-100 text-purple-700' },
+                  { label: 'Por Bot', val: stats.quotations_by_bot, cls: 'bg-primary-50 text-primary-700' },
+                  { label: 'Por Humano', val: stats.quotations_by_human, cls: 'bg-slate-100 text-slate-700' },
                 ].map((r) => (
                   <div key={r.label} className="flex justify-between items-center">
                     <span className="text-slate-600">{r.label}</span>

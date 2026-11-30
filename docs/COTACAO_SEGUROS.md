@@ -6,6 +6,18 @@ O portal de agentes e o bot de cotação da Equinos Seguros vieram de `C:\RPA\RP
 - **Dados:** os dados que ficavam no MongoDB estão no PostgreSQL da FuturaNext, no schema privado `cotacao` (migração `0016_cotacao_seguros`), acessado pelo papel `cotacao_app`.
 - **WhatsApp:** em vez de Z-API ou UltraMsg, o bot usa o **WhatsApp FuturaNext** da própria Equinos, pela chave `wp_...` e pelo webhook assinado. As **etiquetas do WhatsApp Business** do número aparecem na lista e no detalhe das conversas, com filtro por etiqueta.
 
+## Onde o bot roda (desde 30/11/2026)
+
+O **bot roda no computador da Equinos**, a partir de `C:\RPA\RPA_Cotacao_de_Seguro_V1.0` (`python main.py`), e não mais no Droplet. Ele usa o mesmo banco e o mesmo WhatsApp:
+
+- lê a fila `cotacao.inbound_events`, alimentada pelo webhook `https://api.futuranext.com.br/cotacao/webhooks/whatsapp` (cotacao-api no Droplet). Não precisa de túnel nem porta aberta;
+- grava em `cotacao.*` com o papel `cotacao_app` (TLS `verify-full`, certificado em `certs/supabase-ca.crt` do projeto RPA);
+- responde pela API pública `https://api.futuranext.com.br/whatsapp` com a chave `wp_...` da Equinos.
+
+O worker do Droplet fica **desligado** (perfil `worker` no `cotacao/compose.yaml`): só um consumidor pode ler a fila. Com o computador desligado, as mensagens esperam na fila e são respondidas quando o bot voltar. Para o bot voltar ao Droplet, pare o bot local e rode `docker compose --env-file .env -f compose.yaml --profile worker up -d --no-build --wait` em `/opt/futuranext/cotacao`.
+
+A cotacao-api do Droplet continua precisando de `COTACAO_WHATSAPP_API_KEY` (mensagens enviadas pelos agentes e etiquetas) e de `COTACAO_WHATSAPP_WEBHOOK_SECRET` (assinatura do webhook).
+
 ## Como funciona
 
 ```
@@ -13,8 +25,9 @@ Agente (navegador) ── /portal/cotacao-seguros (Pages) ── token + MFA ─
 API do portal ── licença, perfil e token de serviço ──► cotacao-api:8000 (rede futuranext_default)
 Cliente final ── WhatsApp ──► Evolution ──► serviço WhatsApp ── webhook HMAC ──►
       api.futuranext.com.br/cotacao/webhooks/whatsapp (Caddy) ──► cotacao-api ──► cotacao.inbound_events
-worker do bot ── OpenAI, SwissRe ──► resposta e PDF ──► whatsapp-api:8000 (chave wp_) ──► cliente final
-cotacao-api e worker ── papel cotacao_app ──► Supabase (schema privado cotacao)
+bot (computador da Equinos) ── lê cotacao.inbound_events ── OpenAI, SwissRe ──► resposta e PDF ──►
+      api.futuranext.com.br/whatsapp (chave wp_) ──► cliente final
+cotacao-api e bot ── papel cotacao_app ──► Supabase (schema privado cotacao)
 ```
 
 | Parte | Onde fica |
@@ -22,7 +35,7 @@ cotacao-api e worker ── papel cotacao_app ──► Supabase (schema privado
 | Telas React (Dashboard, Conversas, Cotações, Regras SwissRe, FAQ, Horário do bot) | `frontend/apps/cotacao/`, compiladas por `npm run build` em `dist/portal/cotacao-seguros.html` e `dist/platform/cotacao.{js,css}` |
 | API do portal (licença, MFA, perfil) | `backend/app/modules/cotacao.py`, rotas `/api/v1/tenants/{id}/tools/cotacao-seguros/...` |
 | Serviço interno e webhook | `cotacao/backend/app/service.py` |
-| Worker do bot (fluxo, OpenAI, SwissRe) | `cotacao/backend/app/worker.py` e `cotacao/backend/app/bot/` |
+| Bot (fluxo, OpenAI, SwissRe) | Em uso: `C:\RPA\RPA_Cotacao_de_Seguro_V1.0` (`main.py`, `app/futuranext/`, `app/bot/`). Reserva no Droplet: `cotacao/backend/app/worker.py` (desligado) |
 | Dados | `cotacao/backend/app/store.py`, migração `backend/alembic/versions/0016_cotacao_seguros.sql` |
 | Importação do MongoDB | `cotacao/scripts/import_mongo.py` |
 
@@ -56,7 +69,7 @@ A importação foi validada em banco local com os dados reais: 5.214 mensagens, 
 2. Na **Administração › Licenças**, a Equinos Seguros precisa de **Cotação de Seguros** e de **Conexão WhatsApp** ativas.
 3. Em **Administração › Usuários**, cadastre os agentes da Equinos (`cliente_usuario`) e quem administra (`cliente_admin`). As senhas MD5 da coleção `agents` não são aproveitadas.
 4. Tenha à mão, do `.env` do projeto antigo, `OPENAI_API_KEY`, `CLIENT_ID`, `CLIENT_SECRET`, `CPF`, `SUCCPD`, `cod_plano_Simplificado`, `cod_plano_Padrao`, `valor_maximo_lazer` e `MONGO_URI`. Os IDs de cobertura (`id_*`, `valor_*`, `product_*`) não são mais usados: as regras vêm de `swissre_rules`.
-5. **Volume de envios:** a Equinos chegou a 75 mensagens num dia (média de 23). O teto padrão do WhatsApp FuturaNext é 100 por empresa por dia e 1 a cada 5 segundos por número. Acima disso as mensagens esperam na fila. Avalie `WA_DAILY_SEND_LIMIT` (por exemplo 300) no `.env` do WhatsApp.
+5. **Volume de envios:** a Equinos chegou a 75 mensagens num dia (média de 23). O teto padrão do WhatsApp FuturaNext é 100 por empresa por dia e 1 a cada 5 segundos por número. Acima disso as mensagens esperam na fila. Em produção, `WA_DAILY_SEND_LIMIT=500` desde 30/11/2026.
 
 ## Publicação (console do Droplet)
 
@@ -254,7 +267,7 @@ cd /opt/futuranext/futuranext_portal
 
 ## Operação
 
-- **Logs:** `docker logs --tail 80 futuranext-cotacao-worker-1` (bot) e `futuranext-cotacao-api-1` (portal e webhook). Telefones e textos não vão para o log da API.
+- **Logs:** o bot escreve no terminal do computador da Equinos; `docker logs --tail 80 futuranext-cotacao-api-1` mostra o portal e o webhook. Telefones e textos não vão para o log da API.
 - **Mensagem sem resposta:** em `cotacao.inbound_events`, `status = 'failed'` mostra o `error_code`. Um processamento interrompido (reinício no meio de uma cotação) vira `WORKER_INTERRUPTED` e **não é repetido**, porque o bot pode já ter cotado na SwissRe. O agente assume pelo portal.
 - **Atualizar só a cotação:** C1, C4 (só a cotação) e `docker compose --env-file .env -f compose.yaml up -d --no-build --wait` em `/opt/futuranext/cotacao`.
 - **Etiquetas:** vêm do WhatsApp Business do número. A lista é sincronizada a cada 30 minutos e a cada conexão. As associações chegam por evento. Contatos etiquetados antes da conexão aparecem quando o WhatsApp envia a sincronização inicial ou quando a etiqueta é alterada.

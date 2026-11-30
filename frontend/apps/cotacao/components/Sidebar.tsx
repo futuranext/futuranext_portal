@@ -21,12 +21,12 @@ export default function Sidebar() {
     <aside className="w-64 bg-slate-900 text-white min-h-screen flex flex-col">
       <div className="p-6 border-b border-slate-700">
         <div className="flex items-center gap-3">
-          <div className="w-10 h-10 bg-green-500 rounded-lg flex items-center justify-center text-xl font-bold">
+          <div className="w-10 h-10 bg-primary-500 text-slate-900 rounded-lg flex items-center justify-center text-lg font-extrabold font-display" aria-hidden="true">
             ES
           </div>
-          <div>
-            <h1 className="text-lg font-bold">Equinos Seguros</h1>
-            <p className="text-xs text-slate-400">{tenantName || 'Portal do Agente'}</p>
+          <div className="min-w-0">
+            <h1 className="text-lg font-bold leading-tight truncate">{tenantName || 'Equinos Seguros'}</h1>
+            <p className="text-xs text-slate-300 truncate">Cotações · Futura<span className="text-primary-400 font-semibold">Next</span></p>
           </div>
         </div>
       </div>
@@ -40,7 +40,7 @@ export default function Sidebar() {
               <div
                 className={`flex items-center gap-3 px-4 py-3 rounded-lg cursor-pointer transition-all ${
                   isActive
-                    ? 'bg-primary-600 text-white shadow-lg'
+                    ? 'bg-primary-100 text-primary-800 font-semibold'
                     : 'text-slate-300 hover:bg-slate-800 hover:text-white'
                 }`}
               >
