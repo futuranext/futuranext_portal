@@ -22,8 +22,9 @@ from .modules.agenda import router as agenda_router
 from .modules.asaas import AsaasClient, AsaasConfig
 from .modules.billing import router as billing_router
 from .modules.catalog import router as catalog_router
+from .modules.cotacao import CotacaoService
+from .modules.cotacao import router as cotacao_router
 from .modules.fiscal import router as fiscal_router
-from .modules.integrations import router as integrations_router
 from .modules.integrations import webhook_router as integrations_webhook_router
 from .modules.signup import router as signup_router
 from .modules.site_chat import router as site_chat_router
@@ -46,6 +47,7 @@ PAGES = {
     "portal/usuarios": "portal/usuarios.html",
     "portal/pagamento": "portal/pagamento.html",
     "portal/cobrancas": "portal/cobrancas.html",
+    "portal/cotacao-seguros": "portal/cotacao-seguros.html",
     "admin": "admin.html",
     "admin/clientes": "admin/clientes.html",
     "admin/produtos": "admin/produtos.html",
@@ -78,6 +80,12 @@ class RequestSizeLimit:
             and path.endswith(("/tools/nfse/fiscal/certificate", "/tools/nfse-consulta/fiscal/certificate"))
         ):
             limit = 192 * 1024
+        elif (
+            scope["method"] == "PUT"
+            and path.startswith("/api/v1/tenants/")
+            and path.endswith(("/tools/cotacao-seguros/swissre/rules", "/tools/cotacao-seguros/bot/schedule"))
+        ):
+            limit = 512 * 1024
         total = 0
 
         async def receive_limited():
@@ -128,6 +136,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     client, config.whatsapp_service_url,
                     config.whatsapp_service_token.get_secret_value(),
                 )
+            if config.cotacao_service_url and config.cotacao_service_token:
+                app.state.cotacao = CotacaoService(
+                    client, config.cotacao_service_url,
+                    config.cotacao_service_token.get_secret_value(),
+                )
             if config.supabase_url and config.supabase_issuer and config.supabase_publishable_key:
                 app.state.auth = SupabaseAuth(
                     client,
@@ -158,6 +171,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.asaas = None
     app.state.first_access_mailer = None
     app.state.whatsapp = None
+    app.state.cotacao = None
     app.state.http = None
     app.add_middleware(RequestSizeLimit)
     app.add_middleware(
@@ -223,7 +237,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(agenda_router)
     app.include_router(billing_router)
     app.include_router(whatsapp_router)
-    app.include_router(integrations_router)
+    app.include_router(cotacao_router)
     app.include_router(integrations_webhook_router)
     app.include_router(site_chat_router)
     app.include_router(signup_router)

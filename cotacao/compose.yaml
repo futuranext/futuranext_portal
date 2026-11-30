@@ -1,0 +1,85 @@
+# Serviço Cotação de Seguros (bot e portal de agentes da Equinos) no Droplet. Projeto Compose próprio.
+# A API do portal e o Caddy alcançam a API pela rede futuranext_default com o nome cotacao-api.
+# O worker fala com o WhatsApp FuturaNext (whatsapp-api), a SwissRe e a OpenAI.
+# Nenhuma porta é publicada no host. Variáveis em .env (veja docs/COTACAO_SEGUROS.md).
+#
+# Persistência: PostgreSQL do Supabase do portal, schema privado `cotacao` (migração Alembic 0016),
+# papel cotacao_app. PDFs gerados ficam em /tmp só até serem gravados no banco.
+name: futuranext-cotacao
+
+x-health: &health
+  interval: 15s
+  timeout: 5s
+  retries: 10
+  start_period: 30s
+
+x-logging: &logging
+  driver: local
+  options:
+    max-size: 10m
+    max-file: "3"
+
+x-env: &env
+  COTACAO_DATABASE_URL: ${COTACAO_DATABASE_URL:?Informe COTACAO_DATABASE_URL (papel cotacao_app)}
+  COTACAO_TENANT_ID: ${COTACAO_TENANT_ID:?Informe COTACAO_TENANT_ID (UUID da Equinos no portal)}
+  COTACAO_SERVICE_TOKEN: ${COTACAO_SERVICE_TOKEN:?Informe COTACAO_SERVICE_TOKEN}
+  COTACAO_WHATSAPP_API_URL: http://whatsapp-api:8000
+  COTACAO_WHATSAPP_API_KEY: ${COTACAO_WHATSAPP_API_KEY:-}
+  COTACAO_WHATSAPP_WEBHOOK_SECRET: ${COTACAO_WHATSAPP_WEBHOOK_SECRET:-}
+  OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+  CLIENT_ID: ${CLIENT_ID:-}
+  CLIENT_SECRET: ${CLIENT_SECRET:-}
+  CPF: ${CPF:-}
+  SUCCPD: ${SUCCPD:-}
+  cod_plano_Simplificado: ${cod_plano_Simplificado:-}
+  cod_plano_Padrao: ${cod_plano_Padrao:-}
+  valor_maximo_lazer: ${valor_maximo_lazer:-15000}
+
+services:
+  api:
+    # Tag do commit homologado, ex.: futuranext-cotacao:3f2c1ab (veja docs/COTACAO_SEGUROS.md).
+    image: ${COTACAO_IMAGE:?Informe COTACAO_IMAGE com a tag do commit}
+    build: ./backend
+    restart: unless-stopped
+    environment:
+      <<: *env
+      COTACAO_DATABASE_POOL_SIZE: ${COTACAO_API_POOL_SIZE:-2}
+    volumes: &supabase_ca
+      - ${SUPABASE_CA_FILE:?Informe SUPABASE_CA_FILE}:/run/futuranext/supabase-ca.crt:ro
+    networks:
+      portal:
+        aliases: [cotacao-api]
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ['no-new-privileges:true']
+    logging: *logging
+    healthcheck:
+      <<: *health
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health/ready', timeout=4)"]
+
+  worker:
+    image: ${COTACAO_IMAGE:?Informe COTACAO_IMAGE com a tag do commit}
+    restart: unless-stopped
+    command: [python, -m, app.worker]
+    environment:
+      <<: *env
+      COTACAO_DATABASE_POOL_SIZE: ${COTACAO_WORKER_POOL_SIZE:-3}
+      COTACAO_WORKER_THREADS: ${COTACAO_WORKER_THREADS:-4}
+    volumes: *supabase_ca
+    depends_on:
+      api: {condition: service_healthy}
+    networks: [portal]
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ['no-new-privileges:true']
+    logging: *logging
+    healthcheck:
+      <<: *health
+      test: [CMD, python, -c, "import os, time; assert time.time() - float(open('/tmp/cotacao-worker.heartbeat').read()) < 60"]
+
+networks:
+  portal:
+    external: true
+    name: ${PORTAL_NETWORK:-futuranext_default}

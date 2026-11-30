@@ -1,8 +1,11 @@
 import {cp, lstat, mkdir, readFile, realpath, rm, writeFile} from 'node:fs/promises';
+import {createRequire} from 'node:module';
 import {dirname, join, resolve} from 'node:path';
 import {loadEnvFile} from 'node:process';
 import {fileURLToPath} from 'node:url';
-import {build} from 'esbuild';
+import {build, transform} from 'esbuild';
+import postcss from 'postcss';
+import tailwindcss from 'tailwindcss';
 
 const root = await realpath(resolve(dirname(fileURLToPath(import.meta.url)), '..'));
 const source = join(root, 'frontend');
@@ -54,9 +57,17 @@ if (supabaseKey && !isPublicKey(supabaseKey)) {
 const bundleDir = join(output, 'platform');
 const bundle = await build({
   absWorkingDir: root,
-  entryPoints: ['auth.js', 'portal.js', 'admin.js'].map((name) => join(source, 'js', name)),
+  entryPoints: [
+    ...['auth', 'portal', 'admin'].map((name) => ({in: join(source, 'js', `${name}.js`), out: name})),
+    // Portal de cotações (React), página própria em /portal/cotacao-seguros.
+    {in: join(source, 'apps', 'cotacao', 'main.tsx'), out: 'cotacao'},
+  ],
   outdir: bundleDir,
-  define: {__FUTURANEXT_PUBLIC_CONFIG__: JSON.stringify({supabaseUrl, supabaseKey, apiBase})},
+  define: {
+    __FUTURANEXT_PUBLIC_CONFIG__: JSON.stringify({supabaseUrl, supabaseKey, apiBase}),
+    'process.env.NODE_ENV': '"production"',
+  },
+  jsx: 'automatic',
   bundle: true,
   splitting: true,
   format: 'esm',
@@ -66,6 +77,14 @@ const bundle = await build({
   legalComments: 'eof',
   write: false,
 });
+
+// Tailwind somente para o portal de cotações; o restante da plataforma usa platform.css.
+const cotacaoSource = join(source, 'apps', 'cotacao');
+const tailwindConfig = createRequire(import.meta.url)(join(cotacaoSource, 'tailwind.config.cjs'));
+const cotacaoCss = await postcss([tailwindcss(tailwindConfig)]).process(
+  await readFile(join(cotacaoSource, 'index.css'), 'utf8'), {from: join(cotacaoSource, 'index.css')},
+);
+const cotacaoCssMinified = (await transform(cotacaoCss.css, {loader: 'css', minify: true})).code;
 
 try {
   const metadata = await lstat(output);
@@ -91,6 +110,7 @@ window.FUTURANEXT_CONFIG.apiBase = ${JSON.stringify(apiBase)};
     cp(join(root, 'assets', 'favicon.svg'), join(output, 'assets', 'favicon.svg')),
   ])),
   cp(join(source, 'platform.css'), join(bundleDir, 'platform.css')),
+  writeFile(join(bundleDir, 'cotacao.css'), cotacaoCssMinified),
   cp(join(source, '404.html'), join(output, '404.html')),
 ]);
 
@@ -147,6 +167,7 @@ const headers = `/*\n  Content-Security-Policy: ${csp.join('; ')}\n  Referrer-Po
 
 await Promise.all([
   generatePages('auth.html', authRoutes),
+  generatePages('cotacao.html', [['portal/cotacao-seguros', 'Portal de cotações', 'quotes']]),
   generatePages('workspace.html', portalRoutes, {entry: 'portal', area: 'Portal do cliente'}),
   generatePages('workspace.html', adminRoutes, {entry: 'admin', area: 'Administração'}),
   writeFile(join(output, '_headers'), headers),

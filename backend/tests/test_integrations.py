@@ -112,14 +112,12 @@ def test_webhook_reports_durable_receipts(webhook_api):
 
 def test_configuration_is_tenant_scoped_and_rejects_shared_instance(monkeypatch):
     tenant_config = {
-        "equinos_portal_url": "https://equinos.example.com/portal/",
         "whatsapp_portal_url": "https://whatsapp.example.com:443/",
         "whatsapp_instance_id": str(INSTANCE),
         "whatsapp_webhook_secret": SECRET,
     }
     monkeypatch.setenv("FN_EXTERNAL_INTEGRATIONS", json.dumps({str(TENANT): tenant_config}))
     own = integrations.integration_for(TENANT)
-    assert own.equinos_portal_url == "https://equinos.example.com/portal"
     assert own.whatsapp_portal_url == "https://whatsapp.example.com/"
     assert SECRET not in repr(own)
     assert integrations.integration_for(uuid4()).whatsapp_instance_id is None
@@ -138,16 +136,16 @@ def test_configuration_is_tenant_scoped_and_rejects_shared_instance(monkeypatch)
 @pytest.mark.parametrize(
     "value",
     [
-        "http://equinos.example.com/portal",
-        "https://127.0.0.1/portal",
-        "https://log:password@equinos.example.com/portal",
-        "https://equinos.example.com/admin",
-        "https://equinos.example.com/portal?token=synthetic",
+        "http://whatsapp.example.com/",
+        "https://127.0.0.1/",
+        "https://log:password@whatsapp.example.com/",
+        "https://whatsapp.example.com/admin",
+        "https://whatsapp.example.com/?token=synthetic",
     ],
 )
 def test_portal_urls_exclude_admin_paths_and_url_credentials(value):
     with pytest.raises(ValidationError):
-        integrations.ExternalIntegration(equinos_portal_url=value)
+        integrations.ExternalIntegration(whatsapp_portal_url=value)
 
 
 def test_bot_adapter_signs_same_event_without_following_redirects():

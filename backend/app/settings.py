@@ -32,6 +32,8 @@ class Settings(BaseSettings):
     whatsapp_service_url: str | None = None
     whatsapp_service_token: SecretStr | None = None
     whatsapp_public_api_url: str | None = None
+    cotacao_service_url: str | None = None
+    cotacao_service_token: SecretStr | None = None
     openai_api_key: SecretStr | None = None
     openai_model: str = Field(default="gpt-4o-mini", pattern=r"^[a-z0-9][a-z0-9.:-]{1,63}$")
     site_chat_daily_limit: int = Field(default=1500, ge=1, le=100000)
@@ -61,6 +63,13 @@ class Settings(BaseSettings):
             raise ValueError("Configure o endereço e o token do serviço WhatsApp em conjunto.")
         if self.whatsapp_service_token and len(self.whatsapp_service_token.get_secret_value()) < 32:
             raise ValueError("O token do serviço WhatsApp precisa ter pelo menos 32 caracteres.")
+        if self.cotacao_service_url:
+            # Endereço interno da rede Docker (cotacao-api); nunca recebe tráfego público.
+            self.cotacao_service_url = self._validate_url(self.cotacao_service_url, False)
+        if bool(self.cotacao_service_url) != bool(self.cotacao_service_token):
+            raise ValueError("Configure o endereço e o token do serviço de cotações em conjunto.")
+        if self.cotacao_service_token and len(self.cotacao_service_token.get_secret_value()) < 32:
+            raise ValueError("O token do serviço de cotações precisa ter pelo menos 32 caracteres.")
 
         configured = (self.supabase_url, self.supabase_issuer, self.supabase_publishable_key)
         if any(configured) and not all(configured):

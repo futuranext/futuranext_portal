@@ -18,12 +18,14 @@ from .callbacks import (
     enqueue_callbacks,
     load_destinations,
 )
-from .core import Runtime, Settings, fetch_one, new_id, now
-from .events import process_event
-from .providers import ProviderError
+from .core import Runtime, Settings, fetch_all, fetch_one, new_id, now
+from .events import label_color, process_event
+from .providers import WEBHOOK_EVENTS_VERSION, ProviderError
 
 LEASE_SECONDS = 90
 RETENTION_BATCH = 1000
+LABEL_SYNC_SECONDS = 1800
+FINAL_STATES = ('sent', 'failed', 'cancelled', 'unknown')
 
 
 async def recover_messages(rt):
@@ -61,11 +63,15 @@ async def dispatch_one(rt):
 
     async def finish(status, code=None, *, due_at=None, provider_message_id=None, restart=False):
         async with rt.db.tx() as conn:
-            await conn.execute(
+            result = await conn.execute(
                 'UPDATE whatsapp.messages SET status = %s, error_code = %s, updated_at = now(), '
                 'due_at = coalesce(%s, due_at), provider_message_id = coalesce(%s, provider_message_id), '
                 'dispatch_started_at = CASE WHEN %s THEN NULL ELSE dispatch_started_at END ' + guard,
                 (status, code, due_at, provider_message_id, restart, *scope))
+            if result.rowcount and status in FINAL_STATES and doc.get('kind') == 'document':
+                # O PDF só existe até o envio terminar; depois fica apenas o registro da mensagem.
+                await conn.execute('DELETE FROM whatsapp.message_media WHERE message_id = %s AND tenant_id = %s',
+                                   (doc['id'], tenant))
 
     async with rt.db.tx() as conn:
         state = await fetch_one(conn, '''
@@ -90,8 +96,8 @@ async def dispatch_one(rt):
         await finish('retry_wait', 'NOT_CONNECTED', due_at=now() + timedelta(seconds=30))
         return
     try:
-        await rt.limit(f'send-instance:{doc["instance_id"]}', 1, 5)
-        await rt.limit(f'send-day:{tenant}:{now().date()}', 100, 86400)
+        await rt.limit(f'send-instance:{doc["instance_id"]}', 1, rt.config.send_interval_seconds)
+        await rt.limit(f'send-day:{tenant}:{now().date()}', rt.config.daily_send_limit, 86400)
     except HTTPException as exc:
         await finish('retry_wait', 'OPERATIONAL_LIMIT', due_at=now() + timedelta(seconds=60 if exc.status_code == 429 else 10))
         return
@@ -108,8 +114,21 @@ async def dispatch_one(rt):
     if not started.rowcount:
         return
     content = rt.unseal(doc['content'])
+    document = None
+    if doc.get('kind') == 'document':
+        async with rt.db.tx() as conn:
+            media = await fetch_one(conn, 'SELECT data FROM whatsapp.message_media WHERE message_id = %s '
+                                    'AND tenant_id = %s AND expires_at > now()', (doc['id'], tenant))
+        if not media:
+            await finish('cancelled', 'CONTENT_EXPIRED')
+            return
+        document = {**content['document'], 'base64': rt.unseal(media['data'])}
     try:
-        sent = await rt.provider.send_text(state['provider_ref'], content['phone'], content['message'])
+        if document:
+            sent = await rt.provider.send_document(state['provider_ref'], content['phone'], document,
+                                                   content.get('message') or '')
+        else:
+            sent = await rt.provider.send_text(state['provider_ref'], content['phone'], content['message'])
         provider_id = (sent.get('key') or {}).get('id')
         if not provider_id:
             await finish('unknown', 'NO_PROVIDER_ID')
@@ -173,12 +192,58 @@ async def refresh_instances(rt):
                                    (exc.code, instance['id'], instance['tenant_id']))
 
 
+async def store_labels(rt, instance, labels):
+    """Completa as etiquetas a partir do banco da Evolution. Não sobrescreve nomes vindos dos eventos:
+    a Evolution remove acentos ao gravar, e o evento labels.edit traz o nome original."""
+    rows = []
+    for label in labels[:500]:
+        if not isinstance(label, dict):
+            continue
+        label_id, name = str(label.get('id') or ''), ' '.join(str(label.get('name') or '').split())[:100]
+        if label_id and len(label_id) <= 64 and all(c.isalnum() or c in '_.:-' for c in label_id):
+            rows.append((instance['tenant_id'], instance['id'], label_id, name or label_id,
+                         label_color(label.get('color'))))
+    if not rows:
+        return
+    async with rt.db.tx() as conn:
+        for row in rows:
+            await conn.execute('''
+                INSERT INTO whatsapp.labels (tenant_id, instance_id, label_id, name, color)
+                VALUES (%s, %s, %s, %s, %s)
+                ON CONFLICT (tenant_id, instance_id, label_id) DO UPDATE SET color = EXCLUDED.color''', row)
+
+
+async def sync_gateway(rt):
+    """Reaplica o webhook quando a lista de eventos muda e sincroniza as etiquetas dos números conectados."""
+    async with rt.db.tx() as conn:
+        rows = await fetch_all(conn, '''
+            SELECT id, tenant_id, provider_ref, webhook_secret, connection_state FROM whatsapp.instances
+            WHERE connection_state NOT IN ('creating', 'error', 'deleting') ORDER BY created_at LIMIT 100''')
+    for instance in rows:
+        iid = instance['id']
+        try:
+            if instance['webhook_secret'] and await rt.redis.get(f'webhook-events:{iid}') != WEBHOOK_EVENTS_VERSION:
+                await rt.provider.configure_webhook(
+                    instance['provider_ref'], f'{rt.config.webhook_base_url}/internal/webhooks/evolution/{iid}',
+                    rt.unseal(instance['webhook_secret']))
+                await rt.redis.set(f'webhook-events:{iid}', WEBHOOK_EVENTS_VERSION)
+            if instance['connection_state'] == 'connected' and not await rt.redis.get(f'labels-sync:{iid}'):
+                await store_labels(rt, instance, await rt.provider.labels(instance['provider_ref']))
+                await rt.redis.set(f'labels-sync:{iid}', now().isoformat(), ex=LABEL_SYNC_SECONDS)
+        except ProviderError:
+            continue
+
+
 async def apply_retention(rt):
     """Equivalente aos índices TTL usados antes no MongoDB, em lotes para não segurar locks."""
     async with rt.db.tx() as conn:
         await conn.execute('''
             UPDATE whatsapp.messages SET content = NULL WHERE id IN (
                 SELECT id FROM whatsapp.messages WHERE content IS NOT NULL AND content_expires_at <= now() LIMIT %s)''',
+            (RETENTION_BATCH,))
+        await conn.execute('''
+            DELETE FROM whatsapp.message_media WHERE message_id IN (
+                SELECT message_id FROM whatsapp.message_media WHERE expires_at <= now() LIMIT %s)''',
             (RETENTION_BATCH,))
         for table in ('messages', 'gateway_events', 'webhook_deliveries', 'audit_events'):
             key = 'event_key' if table == 'gateway_events' else 'id'
@@ -189,6 +254,7 @@ async def apply_retention(rt):
 
 async def maintenance(rt):
     await refresh_instances(rt)
+    await sync_gateway(rt)
     await apply_retention(rt)
 
 

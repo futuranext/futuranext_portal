@@ -13,7 +13,8 @@ from conftest import INSTANCE_A, INSTANCE_B
 from psycopg.rows import dict_row
 
 TABLES = ('instances', 'api_keys', 'api_key_instances', 'messages', 'suppressions', 'gateway_events',
-          'callback_destinations', 'webhook_deliveries', 'audit_events')
+          'callback_destinations', 'webhook_deliveries', 'audit_events', 'labels', 'chat_labels', 'chat_aliases',
+          'message_media')
 
 
 def connect(url):
@@ -21,7 +22,7 @@ def connect(url):
 
 
 def test_migration_is_reversible_and_keeps_portal_tables(pg):
-    assert pg.migration['head'] == {'schema': True, 'messages': True, 'revision': '0014_commercial'}
+    assert pg.migration['head'] == {'schema': True, 'messages': True, 'revision': '0016_cotacao_seguros'}
     assert pg.migration['downgraded'] == {'schema': False, 'messages': False, 'revision': '0012_whatsapp_consent'}
     assert pg.migration['portal_intact'] is True
     assert pg.migration['upgraded'] == pg.migration['head']

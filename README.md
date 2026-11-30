@@ -2,7 +2,7 @@
 
 Plataforma multiempresa para comercializar e administrar ferramentas, usuários e serviços da FuturaNext. Reúne site institucional, portal do cliente, administração global, agenda, configurações fiscais, integrações externas e cobranças.
 
-Este README concentra a passagem de contexto para outro desenvolvedor ou assistente de IA. Revisão de **17/11/2026**, baseada no código da `main` em **13e5d69**, nas migrações e em consultas de leitura ao ambiente instalado. Confira versões e configurações externas novamente ao iniciar uma manutenção.
+Este README concentra a passagem de contexto para outro desenvolvedor ou assistente de IA. Revisão de **17/11/2026**, baseada no código da `main` em **13e5d69**, nas migrações e em consultas de leitura ao ambiente instalado, atualizada em **30/11/2026** com o portal de cotações da Equinos, as etiquetas e os PDFs do WhatsApp (migrações `0015` e `0016`). Confira versões e configurações externas novamente ao iniciar uma manutenção.
 
 ## 1. Como continuar o desenvolvimento
 
@@ -22,13 +22,14 @@ A solicitação atual do usuário define o escopo. Mudanças rotineiras e revers
 | Repositório | `https://github.com/futuranext/futuranext_portal`, branch `main`, commit `13e5d69` |
 | Site | `https://futuranext.com.br`, Cloudflare Pages conectado ao GitHub |
 | API | `https://api.futuranext.com.br`, imagem `futuranext-api:13e5d69`, publicada pelo [passo a passo](docs/ATUALIZAR_API.md) |
-| Banco | Supabase PostgreSQL, revisão `0014_commercial` |
+| Banco | Supabase PostgreSQL. Produção em `0014_commercial` na revisão de 17/11. O código está em `0016_cotacao_seguros` |
 | Saúde da API | `/health/ready` respondeu com sucesso |
 | Autenticação | Supabase Auth, MFA TOTP obrigatório e troca de senha inicial implementados |
 | Exclusão de usuários | Implementada no portal e na API |
 | E-mail inicial | Código publicado e variáveis Zoho presentes dentro do contêiner. Esta revisão conferiu configuração, sem enviar uma mensagem real |
 | Asaas | Criação automática do cliente (`cus_…`) com notificações pagas desativadas. Chave da API e token de webhook configurados no runtime em 17/11/2026. Conferir o webhook no painel Asaas e homologar o checkout |
 | Integrações externas | Contratos implementados. `FN_EXTERNAL_INTEGRATIONS` pendente no runtime consultado |
+| Cotação de Seguros (Equinos) | Portal e bot integrados ao repositório (`cotacao/`), dados no schema `cotacao` e WhatsApp FuturaNext com etiquetas. Publicação e virada em [COTACAO_SEGUROS.md](docs/COTACAO_SEGUROS.md) |
 | Certificados fiscais | Chave mestra presente. Operação fiscal real depende de executor e homologação |
 | Homologação | Topologia proposta nos documentos. Esta revisão confirmou o ambiente de produção |
 
@@ -59,20 +60,23 @@ O navegador acessa o Pages, autentica no Supabase e envia o token Bearer à API.
 | `frontend/js/admin.js`, `members.js`, `remove-user.js`, `user-access.js` | Administração, cadastro, exclusão e vínculos |
 | `frontend/js/billing-admin.js`, `billing-portal.js` | Cobranças |
 | `frontend/js/tools/index.js` | Registro e importação das ferramentas |
-| `frontend/js/tools/` | Telas fiscais, agenda e integrações |
+| `frontend/js/tools/` | Telas fiscais, agenda, WhatsApp e atalho do portal de cotações |
+| `frontend/apps/cotacao/`, `frontend/cotacao.html` | Portal de cotações da Equinos (React e Tailwind), compilado pelo build em `/portal/cotacao-seguros` |
 | `backend/app/main.py` | Ciclo de vida, routers, CORS, limites de corpo e páginas locais |
 | `backend/app/auth.py`, `dependencies.py` | JWT, Supabase Admin e autorização da sessão |
 | `backend/app/routes.py`, `schemas.py`, `repository.py` | Contratos e consultas do núcleo |
 | `backend/app/database.py` | Contexto transacional e readiness |
 | `backend/app/db_admin.py` | Papel de banco, primeiro administrador e suporte |
 | `backend/app/first_access_email.py` | OAuth Zoho e e-mail inicial |
-| `backend/app/modules/` | Agenda, fiscal, catálogo, WhatsApp e Asaas |
+| `backend/app/modules/` | Agenda, fiscal, catálogo, WhatsApp, cotação de seguros e Asaas |
 | `backend/alembic/versions/` | Histórico versionado do banco |
 | `backend/tests/` | Testes de unidade, API, SQL e Auth local |
 | `scripts/local.py` | Preparação e operação local |
 | `scripts/build_frontend.mjs` | Build e lista de arquivos públicos |
 | `supabase/config.toml`, `supabase/templates/` | Auth local e modelos de e-mail |
 | `compose.yaml`, `Dockerfile`, `infra/` | API e infraestrutura |
+| `whatsapp/` | Serviço WhatsApp interno (Evolution), com etiquetas e envio de PDF |
+| `cotacao/` | Serviço interno da Cotação de Seguros: API, webhook, worker do bot, SwissRe/OpenAI e importação do MongoDB |
 | `.github/workflows/ci.yaml` | Verificações de CI |
 | `.env.example` | Inventário de configuração |
 
@@ -82,7 +86,7 @@ O navegador acessa o Pages, autentica no Supabase e envia o token Bearer à API.
 | --- | --- |
 | Site | `/` |
 | Autenticação | `/login`, `/recuperar-senha`, `/ativar-conta` |
-| Portal | `/portal`, `/portal/produtos`, `/portal/perfil`, `/portal/usuarios`, `/portal/cobrancas` |
+| Portal | `/portal`, `/portal/produtos`, `/portal/perfil`, `/portal/usuarios`, `/portal/cobrancas`, `/portal/cotacao-seguros` |
 | Administração | `/admin`, `/admin/clientes`, `/admin/usuarios`, `/admin/produtos`, `/admin/assinaturas`, `/admin/acessos`, `/admin/solicitacoes`, `/admin/cobrancas` |
 | Ferramenta | `/portal/produtos?ferramenta=<slug>` |
 | Saúde | `/health/live`, `/health/ready` |
@@ -278,11 +282,16 @@ Download de emissão com `variant=generico` ou `variant=ccp`. O formato CCP é `
 
 Continuam pendentes upload/processamento de lotes, fila fiscal, executor, assinatura/transmissão DPS, consulta real de notas e checkpoint NSU. O legado CCP precisa ser localizado e homologado para essa integração.
 
-### Equinos Seguros
+### Equinos Seguros (Cotação de Seguros)
 
-`cotacao-seguros` abre o portal HTTPS dedicado no caminho `/portal`. Endereço associado ao UUID da empresa em `FN_EXTERNAL_INTEGRATIONS`.
+Slug `cotacao-seguros`. O portal de agentes e o bot vieram de `C:\RPA\RPA_Cotacao_de_Seguro_V1.0` e agora rodam na FuturaNext. Guia completo em [COTACAO_SEGUROS.md](docs/COTACAO_SEGUROS.md).
 
-Origem informada `C:\RPA\RPA_Cotacao_de_Seguro_V1.0`. O bot roda em máquina local com um clone. A integração oferece acesso ao frontend externo com autenticação e execução próprias, em endereço acessível aos usuários autorizados.
+- **Tela:** `/portal/cotacao-seguros` (Dashboard, Conversas, Cotações, Regras SwissRe, FAQ e Horário do bot), com a sessão e o MFA do portal. A ferramenta e o menu "Portal de cotações" levam até ela.
+- **API:** `/api/v1/tenants/{tenant_id}/tools/cotacao-seguros/...` (`backend/app/modules/cotacao.py`) confere licença e perfil e repassa ao serviço interno `cotacao-api:8000` com `FN_COTACAO_SERVICE_TOKEN`. Qualquer usuário com a ferramenta atende conversas. FAQ, horário e regras exigem `cliente_admin`.
+- **Bot:** `cotacao/` recebe o webhook assinado do WhatsApp FuturaNext em `/cotacao/webhooks/whatsapp`, grava em `cotacao.inbound_events` e o worker responde com a mesma lógica do projeto original (fluxo, FAQ, OpenAI, SwissRe e PDF). O estado da conversa fica em `cotacao.bot_sessions`.
+- **Dados:** schema privado `cotacao` (`0016_cotacao_seguros`), papel `cotacao_app` com RLS por empresa. `cotacao/scripts/import_mongo.py` copia o MongoDB antigo (somente leitura, idempotente).
+- **Etiquetas:** as etiquetas do WhatsApp Business do número aparecem na lista e no detalhe das conversas, com filtro.
+- **Opt-out:** `SAIR`, `PARAR`, `STOP` e `CANCELAR` bloqueiam o contato no WhatsApp FuturaNext. O texto do bot deixou de sugerir "cancelar" para voltar ao menu.
 
 ### WhatsApp
 
@@ -294,7 +303,9 @@ O serviço veio de `C:\Projetos\Api_WhatsApp` e agora fica em [`whatsapp/`](what
 - **Dados do serviço (`0013_whatsapp_service`).** O serviço usa o mesmo PostgreSQL, no schema privado `whatsapp`, com os papéis `wa_api` (backend) e `wa_worker` (worker). As tabelas têm RLS forçada, os grants são mínimos e o schema não aparece na Data API. Não há mais MongoDB. Licença (`tenant_products`) e aceite (`whatsapp_consents`) são conferidos no banco. A Evolution continua, temporariamente, com PostgreSQL próprio. Detalhes, mapa dos dados e validação em [WHATSAPP_POSTGRES.md](docs/WHATSAPP_POSTGRES.md).
 - **Webhook do bot.** O cliente cadastra a URL HTTPS pública. O segredo `whsec_...` aparece uma única vez e fica criptografado em `whatsapp.callback_destinations`. O worker recarrega os destinos a cada 10 segundos. Assinatura HMAC-SHA256 em `X-Timestamp`/`X-Signature`, com eventos `message.received`, `message.status` e `instance.connection`.
 - **Chaves `wp_...`.** Escopos `messages:send`, `messages:read` e `instances:read`, limitadas à instância da empresa, com validade de 365 dias e no máximo 10 ativas. São usadas em `FN_WHATSAPP_PUBLIC_API_URL` (`https://api.futuranext.com.br/whatsapp`). O Caddy publica só `/whatsapp/api/v1/messages*` e `/whatsapp/api/v1/instances*`.
-- **Limites.** 1 envio a cada 5 segundos por número e 100 por dia por empresa.
+- **Limites.** 1 envio a cada 5 segundos por número e 100 por dia por empresa, ajustáveis por `WA_SEND_INTERVAL_SECONDS` e `WA_DAILY_SEND_LIMIT`.
+- **Etiquetas (`0015_whatsapp_labels`).** Eventos `LABELS_EDIT`/`LABELS_ASSOCIATION` da Evolution e `findLabels` alimentam `whatsapp.labels` e `whatsapp.chat_labels` (telefone em HMAC, com vínculo LID → telefone em `chat_aliases`). Consulta pelos bots em `GET /api/v1/labels` e `POST /api/v1/labels/lookup` (escopo `instances:read`). O worker reaplica o webhook das instâncias existentes quando a lista de eventos muda.
+- **PDF.** `POST /api/v1/messages/send-document` (até 512 KB, base64), cifrado em `whatsapp.message_media` até o envio.
 
 O recebimento antigo de metadados (`/api/v1/integrations/whatsapp/{tenant_id}/events`, `FN_EXTERNAL_INTEGRATIONS.whatsapp_*`) continua no código, mas o portal não o usa mais. Veja [INTEGRACOES_EXTERNAS.md](docs/INTEGRACOES_EXTERNAS.md).
 
@@ -384,8 +395,10 @@ Antes de ativar pagamentos reais, configure credenciais e homologue o formato at
 | `0012_whatsapp_consent` | Aceite por e-mail do administrador que conecta o WhatsApp |
 | `0013_whatsapp_service` | Schema privado `whatsapp` do serviço (antes MongoDB), papéis `wa_api`/`wa_worker`, RLS e funções de licença/aceite |
 | `0014_commercial` | Preço das ferramentas, compra pelo portal, assinatura mensal no Asaas (liga/desliga por empresa), faturas da assinatura via webhook e teste grátis de 15 dias |
+| `0015_whatsapp_labels` | Etiquetas do WhatsApp Business (`labels`, `chat_labels`, `chat_aliases`), PDFs de saída (`message_media`) e coluna `kind` nas mensagens |
+| `0016_cotacao_seguros` | Schema privado `cotacao` (antes MongoDB da Equinos), papel `cotacao_app`, RLS e função de licença |
 
-Head atual `0014_commercial`. A readiness exige revisão exata, runtime `fn_app` e RLS ativo. Ao criar migração, ajuste `Database.ready()` e os testes dependentes da revisão.
+Head atual `0016_cotacao_seguros`. A readiness exige revisão exata, runtime `fn_app` e RLS ativo. Ao criar migração, ajuste `Database.ready()` e os testes dependentes da revisão.
 
 Migrações publicadas compõem o histórico. Evoluções posteriores recebem revisão nova, aplicada pela imagem que a contém.
 
@@ -413,6 +426,7 @@ Inventário em [.env.example](.env.example). Desenvolvimento usa `.env.local`. S
 | `FN_ZOHO_MAIL_REGION` | `us`, `eu`, `in`, `au`, `jp`, `ca`, `cn`, `ae` ou `sa` |
 | `FN_ZOHO_MAIL_CLIENT_ID`, `FN_ZOHO_MAIL_CLIENT_SECRET`, `FN_ZOHO_MAIL_REFRESH_TOKEN` | OAuth da caixa |
 | `FN_ZOHO_MAIL_ACCOUNT_ID`, `FN_ZOHO_MAIL_SENDER` | Caixa e remetente autorizado |
+| `FN_COTACAO_SERVICE_URL`, `FN_COTACAO_SERVICE_TOKEN` | Serviço interno da Cotação de Seguros (`http://cotacao-api:8000`) e token igual a `COTACAO_SERVICE_TOKEN` |
 | `FN_API_IMAGE` | Imagem executada pelo Compose |
 | `FN_API_HOSTNAME`, `FN_CADDY_CERT_DIR` | Variáveis do exemplo de proxy conforme instalação |
 | `PUBLIC_SUPABASE_URL`, `PUBLIC_SUPABASE_PUBLISHABLE_KEY`, `PUBLIC_API_BASE_URL` | Valores públicos embutidos no build |
@@ -499,6 +513,7 @@ node docs/fixtures/landing-dom-smoke.cjs
 - Esse teste usa Supabase descartável sem administrador persistente e limpa seus dados sintéticos.
 - Zoho é simulado por `httpx.MockTransport`, cobrindo envio, falha, escaping, OAuth e dados protegidos.
 - A última execução completa antes deste README teve **91 testes aprovados**, incluindo SQL, Auth local e Zoho simulado.
+- Em 30/11/2026, com PostgreSQL 17 local: portal **122 aprovados e 1 ignorado**, WhatsApp **85** (`whatsapp/`, `WA_TEST_MIGRATION_DATABASE_URL`) e cotação **12** (`cotacao/`, `COTACAO_TEST_MIGRATION_DATABASE_URL`).
 
 CI verifica histórico com Gitleaks, frontend, lint, pytest com PostgreSQL e imagem Docker. Pages publica o frontend automaticamente.
 
@@ -575,7 +590,7 @@ migrate current
 migrate heads
 ~~~
 
-Confira revisão atual e head antes de aplicar. No código inspecionado, head `0014_commercial` (publicação em [LANCAMENTO_COMERCIAL.md](docs/LANCAMENTO_COMERCIAL.md)). A 0013 cria os papéis `wa_api`/`wa_worker` sem login; ative-os com `python -m app.db_admin setup-whatsapp-roles` (variáveis `WA_API_DB_PASSWORD` e `WA_WORKER_DB_PASSWORD`).
+Confira revisão atual e head antes de aplicar. No código atual, head `0016_cotacao_seguros` (publicação em [COTACAO_SEGUROS.md](docs/COTACAO_SEGUROS.md); a `0014` está em [LANCAMENTO_COMERCIAL.md](docs/LANCAMENTO_COMERCIAL.md)). A 0013 cria os papéis `wa_api`/`wa_worker` sem login; ative-os com `python -m app.db_admin setup-whatsapp-roles` (variáveis `WA_API_DB_PASSWORD` e `WA_WORKER_DB_PASSWORD`).
 
 ### Backup antes da migração
 
@@ -698,7 +713,8 @@ Diretórios temporários de atendimentos anteriores pertencem a releases especí
 | E-mail aceito pelo Zoho | Validar recebimento, botão, credencial e troca inicial |
 | Pagamento indisponível | Asaas, cliente do ambiente, serviços, webhook e homologação do checkout |
 | WhatsApp "sendo preparada" | Variáveis `FN_WHATSAPP_*` e serviço `futuranext-whatsapp` ([guia](docs/WHATSAPP_PUBLICACAO.md)) |
-| Equinos sem endereço | `FN_EXTERNAL_INTEGRATIONS` por empresa |
+| Portal de cotações indisponível | `FN_COTACAO_*` na API, serviço `futuranext-cotacao` e licença `cotacao-seguros` ([guia](docs/COTACAO_SEGUROS.md)) |
+| Bot da Equinos sem resposta | Chave `wp_` e segredo do webhook em `/opt/futuranext/cotacao/.env`, conversa em modo humano ou fora do horário do bot |
 | Certificado indisponível | Chave, arquivo, MFA e perfil |
 | MFA por 15 dias | Confiança, expiração e revogação |
 | Robô fiscal | Executor e homologação do legado |
@@ -712,7 +728,7 @@ Prioridades comerciais conhecidas são vender ferramentas modularmente, aceitar 
 | Origem histórica | Uso |
 | --- | --- |
 | `C:\Projetos\Api_WhatsApp` | Origem do serviço, hoje em `whatsapp/` |
-| `C:\RPA\RPA_Cotacao_de_Seguro_V1.0` | Frontend e bot Equinos |
+| `C:\RPA\RPA_Cotacao_de_Seguro_V1.0` | Origem do portal e do bot Equinos, hoje em `cotacao/` e `frontend/apps/cotacao/` |
 | `G:\Meu Drive\JCBuso\Clemente_Pavan\Emissor_NFse_Nacional.zip` | Legado fiscal CCP |
 
 São caminhos da máquina do responsável. Em outro ambiente, solicite localização/acesso quando a tarefa depender desse material. O núcleo tem fluxo local independente dessas integrações.
@@ -730,6 +746,7 @@ São caminhos da máquina do responsável. Em outro ambiente, solicite localiza�
 - [Custos e fornecedores](docs/CUSTOS.md)
 - [Atualizar a API no Droplet](docs/ATUALIZAR_API.md)
 - [Publicar e usar o WhatsApp](docs/WHATSAPP_PUBLICACAO.md)
+- [Cotação de Seguros (Equinos): publicação, virada e operação](docs/COTACAO_SEGUROS.md)
 - [Implantação histórica](docs/DEPLOY_DIGITALOCEAN.md) e [primeira publicação](docs/PRIMEIRA_PUBLICACAO.md)
 
 Guias antigos mencionam `0009_billing`, entrega manual da senha, ZIP ou desativação de deploy automático. Este README registra a instalação inspecionada com `0010`, Zoho inicial e Pages por GitHub. Confira código e ambiente ao retomar uma tarefa.

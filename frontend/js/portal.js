@@ -66,7 +66,7 @@ const toolsPage = '/portal/produtos';
 
 function portalNavigation(tenant, canQuote = false, selectedTool = null) {
   const entries = [...pages];
-  if (canQuote) entries.splice(2, 0, [`${toolsPage}?ferramenta=cotacao-seguros`, 'Portal de cotações', 'quotes']);
+  if (canQuote) entries.splice(2, 0, ['/portal/cotacao-seguros', 'Portal de cotações', 'quotes']);
   navigation(entries, view === 'products' && selectedTool === 'cotacao-seguros' && canQuote ? 'quotes' : view);
 }
 

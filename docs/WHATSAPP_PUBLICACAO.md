@@ -18,10 +18,11 @@ Cliente (portal)                  Bot do cliente
 
 - **Código e containers:** o código fica na pasta `whatsapp/` deste repositório. Ele roda num projeto Compose separado, `futuranext-whatsapp`, em `/opt/futuranext/whatsapp`, com 6 containers: Redis, Postgres e Redis da Evolution, Evolution, backend e worker.
 - **Onde ficam os dados:** os dados do serviço (instâncias, chaves, mensagens, webhooks) ficam no **Supabase do portal**, no schema privado `whatsapp`. A Evolution continua, **temporariamente**, com o PostgreSQL próprio no Droplet.
-- **Rede e rotas públicas:** nenhuma porta nova é aberta. O backend entra na rede `futuranext_default` com o nome `whatsapp-api`. O Caddy publica **somente** `/whatsapp/api/v1/messages` e `/whatsapp/api/v1/instances`, que são as rotas usadas pelo bot do cliente.
+- **Rede e rotas públicas:** nenhuma porta nova é aberta. O backend entra na rede `futuranext_default` com o nome `whatsapp-api`. O Caddy publica **somente** `/whatsapp/api/v1/messages`, `/whatsapp/api/v1/instances` e `/whatsapp/api/v1/labels`, que são as rotas usadas pelo bot do cliente.
 - **Aceite e opt-out:** o **aceite** é do administrador da empresa que conecta o número. Ele recebe um e-mail com o link "Li e aceito", que só vale na sessão dele e expira em 24 horas. O serviço também confere o aceite no banco antes de mostrar o QR Code. Não há consentimento por destinatário. Quem responder **SAIR, PARAR, STOP ou CANCELAR** é bloqueado automaticamente.
 - **Licença:** se a licença da ferramenta acabar no portal, as chaves param de funcionar e a fila da empresa é cancelada.
-- **Limites iniciais:** 1 envio a cada 5 segundos por número e 100 envios por dia por empresa.
+- **Limites iniciais:** 1 envio a cada 5 segundos por número e 100 envios por dia por empresa. Ajuste com `WA_SEND_INTERVAL_SECONDS` e `WA_DAILY_SEND_LIMIT` no `.env` do serviço. Acima do limite, as mensagens esperam na fila.
+- **Etiquetas e PDF:** a migração `0015_whatsapp_labels` guarda as etiquetas do WhatsApp Business e os PDFs de saída (cifrados até o envio). Veja "Para o desenvolvedor do bot do cliente".
 
 ## Antes de começar
 
@@ -326,6 +327,23 @@ def assinatura_valida(corpo: bytes, timestamp: str, assinatura: str) -> bool:
 ```
 
 Guarde o `id` de cada evento e ignore repetições, porque o worker pode reenviar o mesmo evento. Mais detalhes em [whatsapp/docs/OUTBOUND_WEBHOOKS.md](../whatsapp/docs/OUTBOUND_WEBHOOKS.md).
+
+**Enviar PDF** (escopo `messages:send`, até 512 KB, mesma fila, limites e idempotência do texto). O conteúdo vai em base64; o serviço não busca arquivos por URL:
+
+```python
+import base64
+corpo = {"instance_id": INSTANCIA, "phone": "5511999999999", "file_name": "Cotacao_123.pdf",
+         "base64": base64.b64encode(open("Cotacao_123.pdf", "rb").read()).decode(),
+         "caption": "Sua cotação", "idempotency_key": str(uuid.uuid4())}
+httpx.post(f"{API}/api/v1/messages/send-document", headers=CABECALHOS, json=corpo)  # 202 = na fila
+```
+
+**Etiquetas do WhatsApp Business** (escopo `instances:read`). Valem para números WhatsApp Business. Elas são sincronizadas pela Evolution (eventos `LABELS_EDIT` e `LABELS_ASSOCIATION` e `findLabels` a cada 30 minutos):
+
+- `GET /whatsapp/api/v1/labels` → `{"items": [{"id", "name", "color", "instance_id", "updated_at"}]}`. `color` é o índice de cor do WhatsApp (0 a 19).
+- `POST /whatsapp/api/v1/labels/lookup` com `{"instance_id", "phones": [até 200]}` → `{"items": {"5511999999999": ["7", "9"]}}`.
+
+O banco guarda só o HMAC do telefone (como nas mensagens). Contas com endereçamento LID têm o vínculo LID → telefone aprendido nas mensagens recebidas.
 
 ## Atualizar só o WhatsApp
 

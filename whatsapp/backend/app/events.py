@@ -6,6 +6,37 @@ from .core import fetch_one, new_id, now
 from .providers import connection_state
 
 RANKS = {'sent': 1, 'delivered': 2, 'read': 3}
+LABEL_ID = re.compile(r'[0-9A-Za-z_.:-]{1,64}')
+PHONE = re.compile(r'[1-9][0-9]{7,14}')
+LID = re.compile(r'[0-9]{5,30}')
+
+
+def chat_reference(jid):
+    """Converte o JID da conversa em {'phone': ...} ou {'lid': ...}; grupos e outros tipos ficam de fora."""
+    if not isinstance(jid, str):
+        return None
+    user, _, server = jid.partition('@')
+    user = user.split(':')[0]
+    if server == 's.whatsapp.net' and PHONE.fullmatch(user):
+        return {'phone': user}
+    if server == 'lid' and LID.fullmatch(user):
+        return {'lid': user}
+    return None
+
+
+def label_color(value):
+    try:
+        color = int(value)
+    except (TypeError, ValueError):
+        return 0
+    return color if 0 <= color <= 99 else 0
+
+
+def chat_hash(rt, tenant, reference):
+    """Mesmo HMAC de telefone das mensagens; LIDs usam um espaço de nomes próprio."""
+    if 'phone' in reference:
+        return rt.digest(f'{tenant}:{reference["phone"]}')
+    return rt.digest(f'{tenant}:lid:{reference["lid"]}')
 
 
 def normalize_event(event, data):
@@ -23,6 +54,18 @@ def normalize_event(event, data):
             mapped = {'SERVER_ACK': 'sent', 'DELIVERY_ACK': 'delivered', 'READ': 'read', 'PLAYED': 'read'}.get(state)
             if message_id and mapped:
                 result.append({'message_id': str(message_id)[:200], 'status': mapped})
+        elif event == 'labels.edit':
+            label_id = str(row.get('id', ''))
+            if not LABEL_ID.fullmatch(label_id):
+                continue
+            name = ' '.join(str(row.get('name') or '').split())[:100] or label_id
+            result.append({'label_id': label_id, 'name': name, 'color': label_color(row.get('color')),
+                           'deleted': row.get('deleted') is True})
+        elif event == 'labels.association':
+            label_id, action = str(row.get('labelId', '')), row.get('type')
+            reference = chat_reference(row.get('chatId'))
+            if reference and action in ('add', 'remove') and LABEL_ID.fullmatch(label_id):
+                result.append({'label_id': label_id, 'action': action, **reference})
         else:
             key = row.get('key') or {}
             if key.get('fromMe') or not key.get('id'):
@@ -35,8 +78,13 @@ def normalize_event(event, data):
                 continue
             message = row.get('message') or {}
             text = message.get('conversation') or (message.get('extendedTextMessage') or {}).get('text')
-            result.append({'message_id': str(key['id'])[:200], 'phone': phone,
-                           'message': str(text or '[Mídia recebida; download não disponível no MVP]')[:4096]})
+            item = {'message_id': str(key['id'])[:200], 'phone': phone,
+                    'message': str(text or '[Mídia recebida; download não disponível no MVP]')[:4096]}
+            # Conta com endereçamento LID: guarda o vínculo para achar as etiquetas pelo telefone.
+            lid = chat_reference(key.get('remoteJid'))
+            if lid and 'lid' in lid:
+                item['lid'] = lid['lid']
+            result.append(item)
     return result
 
 
@@ -66,6 +114,29 @@ async def process_event(rt, conn, event):
             (*update.values(), iid, tenant, event['created_at']))
         if state == 'connected':
             await rt.redis.delete(f'qr:{iid}')
+            await rt.redis.delete(f'labels-sync:{iid}')  # sincroniza as etiquetas no próximo ciclo
+    elif event['type'] == 'labels.edit':
+        if data['deleted']:
+            await conn.execute('DELETE FROM whatsapp.chat_labels WHERE tenant_id = %s AND instance_id = %s '
+                               'AND label_id = %s', (tenant, iid, data['label_id']))
+            await conn.execute('DELETE FROM whatsapp.labels WHERE tenant_id = %s AND instance_id = %s '
+                               'AND label_id = %s', (tenant, iid, data['label_id']))
+        else:
+            await conn.execute('''
+                INSERT INTO whatsapp.labels (tenant_id, instance_id, label_id, name, color, updated_at)
+                VALUES (%s, %s, %s, %s, %s, now())
+                ON CONFLICT (tenant_id, instance_id, label_id) DO UPDATE SET name = EXCLUDED.name,
+                    color = EXCLUDED.color, updated_at = EXCLUDED.updated_at''',
+                (tenant, iid, data['label_id'], data['name'], data['color']))
+    elif event['type'] == 'labels.association':
+        target = chat_hash(rt, tenant, data)
+        if data['action'] == 'add':
+            await conn.execute('''
+                INSERT INTO whatsapp.chat_labels (tenant_id, instance_id, chat_hash, label_id)
+                VALUES (%s, %s, %s, %s) ON CONFLICT DO NOTHING''', (tenant, iid, target, data['label_id']))
+        else:
+            await conn.execute('DELETE FROM whatsapp.chat_labels WHERE tenant_id = %s AND instance_id = %s '
+                               'AND chat_hash = %s AND label_id = %s', (tenant, iid, target, data['label_id']))
     elif event['type'] == 'messages.update':
         doc = await fetch_one(conn, '''
             SELECT id, status FROM whatsapp.messages WHERE tenant_id = %s AND instance_id = %s
@@ -79,6 +150,13 @@ async def process_event(rt, conn, event):
                                (data['status'], doc['id'], tenant, doc['status']))
     else:
         phone_hash = rt.digest(f'{tenant}:{data["phone"]}')
+        if data.get('lid'):
+            await conn.execute('''
+                INSERT INTO whatsapp.chat_aliases (tenant_id, instance_id, alias_hash, phone_hash, updated_at)
+                VALUES (%s, %s, %s, %s, now())
+                ON CONFLICT (tenant_id, instance_id, alias_hash) DO UPDATE SET phone_hash = EXCLUDED.phone_hash,
+                    updated_at = EXCLUDED.updated_at''',
+                (tenant, iid, chat_hash(rt, tenant, {'lid': data['lid']}), phone_hash))
         if data['message'].strip().upper() in ('SAIR', 'PARAR', 'STOP', 'CANCELAR'):
             await suppress(rt, conn, tenant, phone_hash, 'Solicitação recebida por WhatsApp')
         created = now()

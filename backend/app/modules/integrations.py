@@ -1,4 +1,4 @@
-"""Acesso a portais externos dedicados e recebimento de eventos de bots."""
+"""Configuração de integrações externas por empresa e recebimento de eventos de bots."""
 
 import os
 import re
@@ -22,9 +22,8 @@ from pydantic import (
 from sqlalchemy import text
 
 from app.database import Database
-from app.dependencies import CurrentUser, Data, tenant_repository
+from app.dependencies import Data
 
-from .access import require_tool
 from .external_whatsapp import (
     MAX_EVENT_BYTES,
     WEBHOOK_PATH,
@@ -32,7 +31,6 @@ from .external_whatsapp import (
     valid_signature,
 )
 
-router = APIRouter(prefix="/api/v1/tenants/{tenant_id}/tools", tags=["Integrações externas"])
 webhook_router = APIRouter(tags=["Eventos externos"])
 
 _HOST = re.compile(r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{1,62}$")
@@ -58,15 +56,9 @@ def dedicated_portal_url(value: str, path: str) -> str:
 class ExternalIntegration(BaseModel):
     model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
 
-    equinos_portal_url: str | None = None
     whatsapp_portal_url: str | None = None
     whatsapp_instance_id: UUID | None = None
     whatsapp_webhook_secret: SecretStr | None = None
-
-    @field_validator("equinos_portal_url")
-    @classmethod
-    def validate_equinos(cls, value: str | None) -> str | None:
-        return dedicated_portal_url(value, "/portal") if value else None
 
     @field_validator("whatsapp_portal_url")
     @classmethod
@@ -93,7 +85,7 @@ def integration_for(tenant_id: UUID) -> ExternalIntegration:
         return ExternalIntegration()
     try:
         configs = _CONFIG.validate_json(raw)
-        for field in ("equinos_portal_url", "whatsapp_portal_url", "whatsapp_instance_id"):
+        for field in ("whatsapp_portal_url", "whatsapp_instance_id"):
             values = [
                 getattr(config, field) for config in configs.values() if getattr(config, field)
             ]
@@ -111,17 +103,6 @@ def integration_for(tenant_id: UUID) -> ExternalIntegration:
             503, "A configuração das integrações externas precisa de revisão."
         ) from None
     return configs.get(tenant_id, ExternalIntegration())
-
-
-class PortalAccess(BaseModel):
-    portal_url: str | None = None
-
-
-@router.get("/cotacao-seguros", response_model=PortalAccess)
-def equinos_portal(tenant_id: UUID, identity: CurrentUser, database: Data) -> PortalAccess:
-    with tenant_repository(database, identity, tenant_id) as repo:
-        require_tool(repo, tenant_id, "cotacao-seguros")
-        return PortalAccess(portal_url=integration_for(tenant_id).equinos_portal_url)
 
 
 def persist_event(database: Database, tenant_id: UUID, event: WhatsAppEvent) -> str:

@@ -17,10 +17,18 @@
 
 	# API de envio do WhatsApp para os bots dos clientes (chave wp_...). As rotas de serviço,
 	# o ingresso da Evolution e o restante do backend WhatsApp ficam só na rede interna.
-	@whatsapp path /whatsapp/api/v1/messages /whatsapp/api/v1/messages/* /whatsapp/api/v1/instances /whatsapp/api/v1/instances/*
+	@whatsapp path /whatsapp/api/v1/messages /whatsapp/api/v1/messages/* /whatsapp/api/v1/instances /whatsapp/api/v1/instances/* /whatsapp/api/v1/labels /whatsapp/api/v1/labels/*
 	handle @whatsapp {
 		uri strip_prefix /whatsapp
 		reverse_proxy whatsapp-api:8000
+	}
+
+	# Webhook assinado (HMAC) do WhatsApp para o bot de Cotação de Seguros. O restante do serviço
+	# cotacao (rotas usadas pela API do portal) fica só na rede interna.
+	@cotacao_webhook path /cotacao/webhooks/whatsapp
+	handle @cotacao_webhook {
+		uri strip_prefix /cotacao
+		reverse_proxy cotacao-api:8000
 	}
 	handle {
 		reverse_proxy api:8080

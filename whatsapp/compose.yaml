@@ -94,6 +94,8 @@ services:
       DATABASE_SAVE_DATA_CONTACTS: 'false'
       DATABASE_SAVE_DATA_CHATS: 'false'
       DATABASE_SAVE_DATA_HISTORIC: 'false'
+      # Etiquetas do WhatsApp Business: permite a sincronização por /label/findLabels.
+      DATABASE_SAVE_DATA_LABELS: 'true'
       LANGUAGE: pt-BR
     volumes: [evolution_instances:/evolution/instances]
     networks: [gateway_data, gateway, egress]
@@ -118,6 +120,8 @@ services:
       PORTAL_SERVICE_TOKEN: ${PORTAL_SERVICE_TOKEN:?Informe PORTAL_SERVICE_TOKEN}
       WEBHOOK_BASE_URL: http://backend:8000
       DOCS_ENABLED: 'false'
+      WA_SEND_INTERVAL_SECONDS: ${WA_SEND_INTERVAL_SECONDS:-5}
+      WA_DAILY_SEND_LIMIT: ${WA_DAILY_SEND_LIMIT:-100}
     volumes: &supabase_ca
       - ${SUPABASE_CA_FILE:?Informe SUPABASE_CA_FILE}:/run/futuranext/supabase-ca.crt:ro
     depends_on:

@@ -10,8 +10,20 @@ class ProviderError(Exception):
         super().__init__(code)
 
 
+# Eventos assinados no webhook de cada instância. Ao mudar a lista, aumente WEBHOOK_EVENTS_VERSION:
+# o worker reaplica a configuração nas instâncias já criadas.
+WEBHOOK_EVENTS = ['QRCODE_UPDATED', 'CONNECTION_UPDATE', 'MESSAGES_UPSERT', 'MESSAGES_UPDATE',
+                  'LABELS_EDIT', 'LABELS_ASSOCIATION']
+WEBHOOK_EVENTS_VERSION = '2'
+
+
+def webhook_config(url: str, secret: str) -> dict:
+    return {'enabled': True, 'url': url, 'byEvents': False, 'base64': False,
+            'headers': {'x-webhook-secret': secret}, 'events': list(WEBHOOK_EVENTS)}
+
+
 class WhatsAppProvider(ABC):
-    capabilities = {'qr', 'text'}
+    capabilities = {'qr', 'text', 'document', 'labels'}
 
     @abstractmethod
     async def create(self, reference: str, webhook_url: str, webhook_secret: str): ...
@@ -25,6 +37,12 @@ class WhatsAppProvider(ABC):
     async def delete(self, reference: str): ...
     @abstractmethod
     async def send_text(self, reference: str, phone: str, message: str): ...
+    @abstractmethod
+    async def send_document(self, reference: str, phone: str, document: dict, caption: str): ...
+    @abstractmethod
+    async def labels(self, reference: str) -> list[dict]: ...
+    @abstractmethod
+    async def configure_webhook(self, reference: str, webhook_url: str, webhook_secret: str): ...
 
 
 class EvolutionProvider(WhatsAppProvider):
@@ -54,9 +72,11 @@ class EvolutionProvider(WhatsAppProvider):
         return await self.request('POST', '/instance/create', {
             'instanceName': reference, 'integration': 'WHATSAPP-BAILEYS', 'qrcode': False,
             'groupsIgnore': True, 'readMessages': False, 'readStatus': False, 'syncFullHistory': False,
-            'webhook': {'enabled': True, 'url': webhook_url, 'byEvents': False, 'base64': False,
-                'headers': {'x-webhook-secret': webhook_secret},
-                'events': ['QRCODE_UPDATED', 'CONNECTION_UPDATE', 'MESSAGES_UPSERT', 'MESSAGES_UPDATE']}})
+            'webhook': webhook_config(webhook_url, webhook_secret)})
+
+    async def configure_webhook(self, reference, webhook_url, webhook_secret):
+        return await self.request('POST', f'/webhook/set/{self.ref(reference)}',
+                                  {'webhook': webhook_config(webhook_url, webhook_secret)})
 
     async def connect(self, reference):
         return await self.request('GET', f'/instance/connect/{self.ref(reference)}')
@@ -78,6 +98,17 @@ class EvolutionProvider(WhatsAppProvider):
     async def send_text(self, reference, phone, message):
         return await self.request('POST', f'/message/sendText/{self.ref(reference)}',
                                   {'number': phone, 'text': message, 'linkPreview': False}, sending=True)
+
+    async def send_document(self, reference, phone, document, caption):
+        # `media` em base64 (nunca URL): o gateway não busca endereços informados por clientes.
+        return await self.request('POST', f'/message/sendMedia/{self.ref(reference)}', {
+            'number': phone, 'mediatype': 'document', 'mimetype': document['mimetype'],
+            'fileName': document['file_name'], 'media': document['base64'], 'caption': caption,
+        }, sending=True)
+
+    async def labels(self, reference):
+        data = await self.request('GET', f'/label/findLabels/{self.ref(reference)}')
+        return data if isinstance(data, list) else []
 
 
 def connection_state(state):

@@ -40,7 +40,8 @@ if sys.platform == 'win32':
 PORTAL_BACKEND = Path(__file__).resolve().parents[2] / 'backend'
 API_PASSWORD = 'wa-api-test-password-0123456789'
 WORKER_PASSWORD = 'wa-worker-test-password-0123456789'
-TABLES = ('webhook_deliveries', 'callback_destinations', 'gateway_events', 'audit_events', 'suppressions',
+TABLES = ('message_media', 'chat_labels', 'chat_aliases', 'labels',
+          'webhook_deliveries', 'callback_destinations', 'gateway_events', 'audit_events', 'suppressions',
           'messages', 'api_key_instances', 'api_keys', 'instances')
 INSTANCE_A = UUID('aaaaaaaa-0000-4000-8000-00000000000a')
 INSTANCE_B = UUID('bbbbbbbb-0000-4000-8000-00000000000b')
@@ -210,7 +211,9 @@ def rt(pg, monkeypatch):
            ([pg.tenant_a, pg.tenant_b, pg.unlicensed],), fetch=False)
     provider = SimpleNamespace(create=AsyncMock(return_value={}), connect=AsyncMock(return_value={}),
         connection=AsyncMock(return_value='connected'), delete=AsyncMock(), disconnect=AsyncMock(),
-        send_text=AsyncMock(return_value={'key': {'id': 'provider-message-1'}}))
+        send_text=AsyncMock(return_value={'key': {'id': 'provider-message-1'}}),
+        send_document=AsyncMock(return_value={'key': {'id': 'provider-document-1'}}),
+        labels=AsyncMock(return_value=[]), configure_webhook=AsyncMock(return_value={}))
     runtime = build_runtime(pg.api_url, FakeRedis(), provider)
     for instance, tenant in ((INSTANCE_A, pg.tenant_a), (INSTANCE_B, pg.tenant_b)):
         pg.sql('''INSERT INTO whatsapp.instances (id, tenant_id, name, provider_ref, connection_state, webhook_hash,

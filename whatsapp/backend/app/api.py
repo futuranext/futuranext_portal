@@ -1,13 +1,16 @@
 """API de negócio: acesso sempre limitado ao tenant e à instância autorizada."""
+import base64
+import binascii
 import hmac
 import json
+import re
 import secrets
 from datetime import datetime, timedelta
 from typing import Literal
 
 from fastapi import APIRouter, Query, Request, Response
 from psycopg import errors
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from .auth import check_instance, identity
 from .core import as_uuid, fail, fetch_all, fetch_one, new_id, now
@@ -35,6 +38,44 @@ class SendText(StrictModel):
     phone: str = Field(pattern=PHONE)
     message: str = Field(min_length=1, max_length=4096)
     idempotency_key: str = Field(pattern=r'^[\x21-\x7e]{1,128}$')
+
+
+MAX_DOCUMENT_BYTES = 512 * 1024
+MEDIA_TTL = timedelta(days=7)
+
+
+class SendDocument(StrictModel):
+    """Documento PDF em base64. O gateway recebe o conteúdo, nunca uma URL informada pelo cliente."""
+    instance_id: str = Field(min_length=1, max_length=64)
+    phone: str = Field(pattern=PHONE)
+    file_name: str = Field(pattern=r'^[\w\- ().,]{1,116}\.pdf$')
+    mimetype: Literal['application/pdf'] = 'application/pdf'
+    base64: str = Field(min_length=8, max_length=(MAX_DOCUMENT_BYTES * 4) // 3 + 4)
+    caption: str = Field(default='', max_length=1024)
+    idempotency_key: str = Field(pattern=r'^[\x21-\x7e]{1,128}$')
+
+    @field_validator('base64')
+    @classmethod
+    def pdf_content(cls, value: str) -> str:
+        try:
+            raw = base64.b64decode(value, validate=True)
+        except (binascii.Error, ValueError):
+            raise ValueError('Conteúdo base64 inválido.') from None
+        if not raw.startswith(b'%PDF-') or len(raw) > MAX_DOCUMENT_BYTES:
+            raise ValueError('Envie um PDF de até 512 KB.')
+        return value
+
+
+class LabelLookup(StrictModel):
+    instance_id: str = Field(min_length=1, max_length=64)
+    phones: list[str] = Field(min_length=1, max_length=200)
+
+    @field_validator('phones')
+    @classmethod
+    def valid_phones(cls, values: list[str]) -> list[str]:
+        if any(not re.fullmatch(PHONE, value) for value in values):
+            raise ValueError('Telefone inválido.')
+        return list(dict.fromkeys(values))
 
 
 class Consent(StrictModel):
@@ -255,12 +296,25 @@ def message_public(rt, doc):
     content = (rt.unseal(doc['content']) if doc.get('content') and doc['content_expires_at'] > now()
                else {'phone': '', 'message': '[Conteúdo expirado]'})
     return {'id': str(doc['id']), 'instance_id': str(doc['instance_id']), 'direction': doc['direction'],
-            'status': doc['status'], 'created_at': doc['created_at'], 'error_code': doc.get('error_code'),
-            'provider_message_id': doc.get('provider_message_id'), **content}
+            'kind': doc.get('kind', 'text'), 'status': doc['status'], 'created_at': doc['created_at'],
+            'error_code': doc.get('error_code'), 'provider_message_id': doc.get('provider_message_id'), **content}
 
 
 @router.post('/messages/send', status_code=202, tags=['Mensagens'])
 async def send_text(body: SendText, request: Request, response: Response):
+    return await enqueue(body, request, response, content={'phone': body.phone, 'message': body.message})
+
+
+@router.post('/messages/send-document', status_code=202, tags=['Mensagens'])
+async def send_document(body: SendDocument, request: Request, response: Response):
+    """Envia um PDF (até 512 KB) com legenda opcional. Mesma fila, limites e idempotência do texto."""
+    size = len(base64.b64decode(body.base64))
+    content = {'phone': body.phone, 'message': body.caption,
+               'document': {'file_name': body.file_name, 'mimetype': body.mimetype, 'size': size}}
+    return await enqueue(body, request, response, content=content, media=body.base64)
+
+
+async def enqueue(body, request: Request, response: Response, *, content: dict, media: str | None = None):
     rt, user, instance = await owned(request, 'messages:send', body.instance_id)
     tenant, instance_id = user.tenant_id, instance['id']
     payload_hash = rt.digest(json.dumps(body.model_dump(exclude={'idempotency_key'}), sort_keys=True, ensure_ascii=False))
@@ -288,14 +342,17 @@ async def send_text(body: SendText, request: Request, response: Response):
     message_id, created = new_id(), now()
     async with rt.db.tx(tenant) as conn:
         inserted = await fetch_one(conn, '''
-            INSERT INTO whatsapp.messages (id, tenant_id, instance_id, direction, status, idempotency_key,
+            INSERT INTO whatsapp.messages (id, tenant_id, instance_id, direction, kind, status, idempotency_key,
                 payload_hash, phone_hash, content, created_at, due_at, attempts, content_expires_at, expires_at)
-            VALUES (%s, %s, %s, 'outbound', 'queued', %s, %s, %s, %s, %s, %s, 0, %s, %s)
+            VALUES (%s, %s, %s, 'outbound', %s, 'queued', %s, %s, %s, %s, %s, %s, 0, %s, %s)
             ON CONFLICT (tenant_id, instance_id, idempotency_key) WHERE direction = 'outbound' DO NOTHING
             RETURNING id''',
-            (message_id, tenant, instance_id, body.idempotency_key, payload_hash, phone_hash,
-             rt.seal({'phone': body.phone, 'message': body.message}), created, created,
+            (message_id, tenant, instance_id, 'document' if media else 'text', body.idempotency_key, payload_hash,
+             phone_hash, rt.seal(content), created, created,
              created + timedelta(days=30), created + timedelta(days=90)))
+        if inserted and media:
+            await conn.execute('INSERT INTO whatsapp.message_media (message_id, tenant_id, data, expires_at) '
+                               'VALUES (%s, %s, %s, %s)', (message_id, tenant, rt.seal(media), created + MEDIA_TTL))
         if inserted:
             await rt.audit(conn, tenant, user.actor_id, 'message.queued', message_id)
         else:
@@ -369,6 +426,53 @@ async def message_status(message_id: str, request: Request):
     if not doc:
         fail(404, 'NOT_FOUND', 'Mensagem não encontrada.')
     return message_public(rt, doc)
+
+
+def label_public(doc):
+    return {'id': doc['label_id'], 'name': doc['name'], 'color': doc['color'],
+            'instance_id': str(doc['instance_id']), 'updated_at': doc['updated_at']}
+
+
+@router.get('/labels', tags=['Etiquetas'])
+async def labels(request: Request, instance_id: str | None = None):
+    """Etiquetas do WhatsApp Business cadastradas no número (sincronizadas da Evolution)."""
+    user = await identity(request, 'instances:read')
+    rt = request.app.state.rt
+    ids = user.instance_ids
+    if instance_id:
+        check_instance(user, instance_id)
+        if not as_uuid(instance_id):
+            return {'items': []}
+        ids = [str(as_uuid(instance_id))]
+    async with rt.db.tx(user.tenant_id) as conn:
+        docs = await fetch_all(conn, '''
+            SELECT * FROM whatsapp.labels
+            WHERE tenant_id = %s AND (%s::uuid[] IS NULL OR instance_id = ANY(%s::uuid[]))
+            ORDER BY name, label_id LIMIT 500''', (user.tenant_id, ids, ids))
+    return {'items': [label_public(doc) for doc in docs]}
+
+
+@router.post('/labels/lookup', tags=['Etiquetas'])
+async def label_lookup(body: LabelLookup, request: Request):
+    """Etiquetas atuais de cada telefone informado (até 200), inclusive conversas com endereço LID."""
+    rt, user, instance = await owned(request, 'instances:read', body.instance_id)
+    tenant, iid = user.tenant_id, instance['id']
+    by_hash = {rt.digest(f'{tenant}:{phone}'): phone for phone in body.phones}
+    async with rt.db.tx(tenant) as conn:
+        aliases = await fetch_all(conn, '''
+            SELECT alias_hash, phone_hash FROM whatsapp.chat_aliases
+            WHERE tenant_id = %s AND instance_id = %s AND phone_hash = ANY(%s)''', (tenant, iid, list(by_hash)))
+        owners = {**by_hash, **{row['alias_hash']: by_hash[row['phone_hash']] for row in aliases}}
+        rows = await fetch_all(conn, '''
+            SELECT chat_hash, label_id FROM whatsapp.chat_labels
+            WHERE tenant_id = %s AND instance_id = %s AND chat_hash = ANY(%s)
+            ORDER BY created_at, label_id''', (tenant, iid, list(owners)))
+    items = {phone: [] for phone in body.phones}
+    for row in rows:
+        phone = owners[row['chat_hash']]
+        if row['label_id'] not in items[phone]:
+            items[phone].append(row['label_id'])
+    return {'items': items}
 
 
 @router.post('/api-keys', status_code=201, tags=['API Keys'])
@@ -463,7 +567,8 @@ async def webhook(instance_id: str, request: Request):
     if event == 'qrcode.updated':
         await cache_qr(rt, instance_id, data)
         return {'status': 'accepted'}
-    if event not in ('connection.update', 'messages.upsert', 'messages.update'):
+    if event not in ('connection.update', 'messages.upsert', 'messages.update', 'labels.edit',
+                     'labels.association'):
         return {'status': 'ignored'}
     if not isinstance(data, (dict, list)):
         fail(422, 'INVALID_WEBHOOK', 'Dados inválidos.')
@@ -473,8 +578,9 @@ async def webhook(instance_id: str, request: Request):
     try:
         async with rt.db.tx(tenant) as conn:
             for item in normalize_event(event, data):
-                if event == 'connection.update':
-                    # Cada reconexão precisa ser aplicada, mesmo com estado igual a uma conexão antiga.
+                if event in ('connection.update', 'labels.edit', 'labels.association'):
+                    # Cada ocorrência precisa ser aplicada, mesmo igual a uma anterior (ex.: reconectar,
+                    # ou marcar, desmarcar e marcar de novo a mesma etiqueta).
                     item['occurrence'] = str(body.get('date_time') or new_id())[:100]
                 event_key = rt.digest(json.dumps([str(key), event, item], sort_keys=True))
                 # Sem alvo explícito: wa_api só tem INSERT nesta tabela; a PK (HMAC do evento) deduplica.

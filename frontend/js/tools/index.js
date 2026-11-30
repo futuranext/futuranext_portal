@@ -6,7 +6,7 @@ const modules = {
   clinica: async () => (await import('./agenda.js')).renderAgenda,
   barbearia: async () => (await import('./agenda.js')).renderAgenda,
   whatsapp: async () => (await import('./whatsapp.js')).renderWhatsApp,
-  'cotacao-seguros': async () => (await import('./integrations.js')).renderIntegration,
+  'cotacao-seguros': async () => (await import('./cotacao.js')).renderCotacao,
 };
 
 export async function openTool(target, tool, context) {

@@ -61,6 +61,11 @@ class Settings(BaseSettings):
     whatsapp_outbound_webhooks: SecretStr = SecretStr('')
     portal_service_token: SecretStr = SecretStr('')
     docs_enabled: bool = True
+    # Proteção do número contra bloqueio: intervalo mínimo entre envios da mesma instância e teto
+    # diário por empresa. Mensagens acima do limite aguardam na fila (retry_wait), sem perda.
+    send_interval_seconds: int = Field(default=5, ge=1, le=60,
+                                       validation_alias=AliasChoices('WA_SEND_INTERVAL_SECONDS'))
+    daily_send_limit: int = Field(default=100, ge=1, le=10000, validation_alias=AliasChoices('WA_DAILY_SEND_LIMIT'))
 
 
 class Database:

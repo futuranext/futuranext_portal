@@ -82,6 +82,42 @@ def setup_whatsapp_role(connection: Connection, role_name: str, password: str) -
         )
 
 
+COTACAO_ROLE = "cotacao_app"
+
+
+def setup_cotacao_role(connection: Connection, password: str) -> None:
+    """Ativa LOGIN com senha para o papel do serviço Cotação de Seguros (migração 0016)."""
+    if len(password) < 24:
+        raise ValueError("A senha do papel cotacao_app precisa ter ao menos 24 caracteres.")
+    connection.execute(text("SELECT pg_advisory_xact_lock(hashtext('futuranext.runtime'))"))
+    role = (
+        connection.execute(
+            text("""
+        SELECT rolsuper, rolcreaterole, rolcreatedb, rolreplication, rolbypassrls,
+               EXISTS (SELECT 1 FROM pg_auth_members WHERE member = r.oid) AS has_parent_role
+        FROM pg_roles AS r WHERE rolname = :name
+    """),
+            {"name": COTACAO_ROLE},
+        )
+        .mappings()
+        .one_or_none()
+    )
+    if role is None:
+        raise ValueError("O papel cotacao_app não existe. Aplique a migração 0016 antes.")
+    if any(role.values()):
+        raise ValueError("O papel cotacao_app tem configuração incompatível com runtime.")
+    driver: PsycopgConnection = connection.connection.driver_connection
+    verifier = driver.pgconn.encrypt_password(
+        password.encode(driver.info.encoding), COTACAO_ROLE.encode(), b"scram-sha-256"
+    ).decode("ascii")
+    with driver.cursor() as cursor:
+        cursor.execute(
+            sql.SQL("ALTER ROLE {} LOGIN CONNECTION LIMIT 10 PASSWORD {}").format(
+                sql.Identifier(COTACAO_ROLE), sql.Literal(verifier)
+            )
+        )
+
+
 def verified_profile(connection: Connection, user_id: UUID) -> None:
     email = connection.scalar(
         text("""
@@ -171,6 +207,7 @@ def main() -> None:
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("setup-role")
     commands.add_parser("setup-whatsapp-roles")
+    commands.add_parser("setup-cotacao-role")
     bootstrap = commands.add_parser("bootstrap-admin")
     bootstrap.add_argument("user_id", type=UUID)
     for name in ("assign-support", "revoke-support"):
@@ -191,6 +228,8 @@ def main() -> None:
                     setup_whatsapp_role(
                         connection, "wa_worker", os.environ["WA_WORKER_DB_PASSWORD"]
                     )
+                elif args.command == "setup-cotacao-role":
+                    setup_cotacao_role(connection, os.environ["COTACAO_DB_PASSWORD"])
                 elif args.command == "bootstrap-admin":
                     bootstrap_admin(connection, args.user_id)
                 elif args.command == "assign-support":

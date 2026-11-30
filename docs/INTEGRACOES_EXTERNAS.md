@@ -1,5 +1,7 @@
 # WhatsApp e Cotação de Seguros Equinos
 
+> **Cotação de Seguros Equinos, 30/11/2026:** o portal de cotações e o bot agora rodam dentro da FuturaNext (`/portal/cotacao-seguros`, serviço `cotacao/`, schema `cotacao`). O endereço externo `equinos_portal_url` foi removido. Veja [COTACAO_SEGUROS.md](COTACAO_SEGUROS.md).
+>
 > **WhatsApp, 17/11/2026:** a ferramenta agora é integrada ao portal: aceite por e-mail, QR Code, webhook do bot e chaves. Veja [WHATSAPP_PUBLICACAO.md](WHATSAPP_PUBLICACAO.md). As seções de WhatsApp abaixo, com `FN_EXTERNAL_INTEGRATIONS`, `whatsapp_*` e o painel externo, descrevem o modelo anterior e continuam valendo apenas para o recebimento legado de metadados.
 
 As ferramentas aparecem no portal da empresa com licença e acesso ao produto. A configuração do serviço externo é feita pelo operador da FuturaNext por UUID de empresa. Cada portal mantém a própria autenticação. Os links abrem em outra aba e a FuturaNext entrega apenas os endereços registrados para a empresa autenticada.
@@ -9,10 +11,9 @@ As ferramentas aparecem no portal da empresa com licença e acesso ao produto. A
 Defina `FN_EXTERNAL_INTEGRATIONS` no backend em formato JSON. Exemplos de valores fictícios, em uma única linha quando armazenados em um arquivo de ambiente:
 
 ```json
-{"11111111-1111-4111-8111-111111111111":{"equinos_portal_url":"https://equinos.example.com/portal","whatsapp_portal_url":"https://whatsapp.example.com/","whatsapp_instance_id":"22222222-2222-4222-8222-222222222222","whatsapp_webhook_secret":"COFRE_COM_SEGREDO_EXCLUSIVO_DE_32_BYTES_OU_MAIS"}}
+{"11111111-1111-4111-8111-111111111111":{"whatsapp_portal_url":"https://whatsapp.example.com/","whatsapp_instance_id":"22222222-2222-4222-8222-222222222222","whatsapp_webhook_secret":"COFRE_COM_SEGREDO_EXCLUSIVO_DE_32_BYTES_OU_MAIS"}}
 ```
 
-- Para Equinos, configure um endereço HTTPS do portal dedicado da empresa, no caminho `/portal`. A autenticação continua no React/Flask do projeto Equinos. A máquina local que hospeda o clone precisa disponibilizar esse frontend por uma rota acessível aos colaboradores autorizados. Preserve a autenticação e restrinja o acesso à origem e às rotas da automação.
 - Para WhatsApp, use o UUID real da instância da empresa no serviço existente. O endereço `whatsapp_portal_url` é opcional e deve ser a raiz de um painel dedicado ao cliente, com sua própria conta de cliente. A rota de controle global, a administração da infraestrutura e o ingresso interno da Evolution ficam no serviço de origem.
 - Configure `whatsapp_instance_id` e `whatsapp_webhook_secret` juntos. Use um segredo exclusivo por empresa que tenha pelo menos 32 bytes e fique no cofre do backend e do bot. O frontend recebe URL, UUID da instância e estado da integração. A API rejeita portais, instâncias e segredos duplicados entre empresas.
 - Depois de atualizar o ambiente do backend, o administrador da empresa habilita o recebimento em **Ferramentas → WhatsApp → Webhook**. O backend vincula a configuração à instância da empresa e registra a alteração na auditoria.
