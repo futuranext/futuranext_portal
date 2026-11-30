@@ -22,14 +22,15 @@ A solicitação atual do usuário define o escopo. Mudanças rotineiras e revers
 | Repositório | `https://github.com/futuranext/futuranext_portal`, branch `main`, commit `13e5d69` |
 | Site | `https://futuranext.com.br`, Cloudflare Pages conectado ao GitHub |
 | API | `https://api.futuranext.com.br`, imagem `futuranext-api:13e5d69`, publicada pelo [passo a passo](docs/ATUALIZAR_API.md) |
-| Banco | Supabase PostgreSQL. Produção em `0014_commercial` na revisão de 17/11. O código está em `0016_cotacao_seguros` |
+| Banco | Supabase PostgreSQL, revisão `0016_cotacao_seguros` (publicada em 30/11/2026, backup prévio em `/opt/futuranext/deploy-4409055.*`) |
 | Saúde da API | `/health/ready` respondeu com sucesso |
 | Autenticação | Supabase Auth, MFA TOTP obrigatório e troca de senha inicial implementados |
 | Exclusão de usuários | Implementada no portal e na API |
 | E-mail inicial | Código publicado e variáveis Zoho presentes dentro do contêiner. Esta revisão conferiu configuração, sem enviar uma mensagem real |
 | Asaas | Criação automática do cliente (`cus_…`) com notificações pagas desativadas. Chave da API e token de webhook configurados no runtime em 17/11/2026. Conferir o webhook no painel Asaas e homologar o checkout |
 | Integrações externas | Contratos implementados. `FN_EXTERNAL_INTEGRATIONS` pendente no runtime consultado |
-| Cotação de Seguros (Equinos) | Portal e bot integrados ao repositório (`cotacao/`), dados no schema `cotacao` e WhatsApp FuturaNext com etiquetas. Publicação e virada em [COTACAO_SEGUROS.md](docs/COTACAO_SEGUROS.md) |
+| Cotação de Seguros (Equinos) | Publicado em 30/11/2026: API `futuranext-api:4409055`, serviço `futuranext-cotacao` (api e worker), WhatsApp `futuranext-whatsapp:4409055` com etiquetas, Caddy e Pages. Dados do MongoDB importados. **Virada pendente:** licença WhatsApp da Equinos, aceite, QR, webhook e chave (C10 de [COTACAO_SEGUROS.md](docs/COTACAO_SEGUROS.md)) |
+| Droplet | 1 GB de RAM, 1 vCPU e 1 GB de swap, com uso de swap. Redimensionar antes de parear mais números |
 | Certificados fiscais | Chave mestra presente. Operação fiscal real depende de executor e homologação |
 | Homologação | Topologia proposta nos documentos. Esta revisão confirmou o ambiente de produção |
 
