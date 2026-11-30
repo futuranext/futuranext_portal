@@ -219,6 +219,7 @@ docker run --rm -e PGSSLMODE=require -e PGCONNECT_TIMEOUT=10 --env-file .env.mig
 docker network inspect futuranext_default --format 'REDE_OK {{.Name}}'
 cd /opt/futuranext/whatsapp
 docker compose --env-file .env -f compose.yaml config --quiet && echo "CONFIG_OK"
+docker compose --env-file .env -f compose.yaml build evolution   # Evolution 2.3.7 com a correção das etiquetas
 docker compose --env-file .env -f compose.yaml up -d --no-build --wait --wait-timeout 300
 docker compose --env-file .env -f compose.yaml ps --format '{{.Name}} {{.Status}}'
 cd /opt/futuranext/futuranext_portal
@@ -346,7 +347,11 @@ httpx.post(f"{API}/api/v1/messages/send-document", headers=CABECALHOS, json=corp
 
 O banco guarda só o HMAC do telefone (como nas mensagens). O WhatsApp identifica muitas conversas etiquetadas pelo **LID** (código interno), e a Evolution 2.3.7 troca o LID pelo telefone nas mensagens. Por isso o worker lê o vínculo LID → telefone direto do armazenamento do Baileys no Redis da Evolution, com o usuário `lidreader` (só `HGET` em `evolution:instance:*`, senha `EVOLUTION_REDIS_LID_PASSWORD`). Sem vínculo ainda, o LID fica pendente (cifrado) e o worker tenta de novo a cada ciclo, por até 7 dias.
 
-Se as etiquetas criadas no celular não chegarem, veja se a coleção `regular` sincronizou. No Redis da Evolution, os campos `app-state-sync-version-*` da instância precisam incluir `regular`. Em 30/11/2026, uma sessão antiga falhava com `bad decrypt`, e reconectar o número pelo QR resolveu.
+Se as etiquetas criadas no celular não chegarem, veja se a coleção `regular` sincronizou. No Redis da Evolution, os campos `app-state-sync-version-*` da instância precisam incluir `regular`. A Evolution 2.3.7 original relê a chave dessa coleção de forma errada, e minutos depois de conectar a sincronização falha com `bad decrypt`. Por isso usamos a imagem `futuranext-evolution:2.3.7-fix1`, que é a oficial com a correção (`whatsapp/evolution/Dockerfile`). Gere-a antes de subir o compose:
+
+```bash
+docker compose --env-file .env -f compose.yaml build evolution
+```
 
 ## Atualizar só o WhatsApp
 

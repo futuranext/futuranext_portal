@@ -66,7 +66,9 @@ services:
       test: [CMD-SHELL, 'REDISCLI_AUTH="$$REDIS_PASSWORD" redis-cli ping | grep PONG']
 
   evolution:
-    image: evoapicloud/evolution-api:v2.3.7
+    # evoapicloud/evolution-api:v2.3.7 + correção da chave de estado (ver evolution/Dockerfile).
+    image: futuranext-evolution:2.3.7-fix1
+    build: ./evolution
     restart: unless-stopped
     depends_on:
       evolution-postgres: {condition: service_healthy}
