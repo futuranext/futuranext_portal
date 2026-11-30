@@ -167,6 +167,7 @@ values = {
     "WA_API_DB_PASSWORD": api_password, "WA_WORKER_DB_PASSWORD": worker_password,
     "SUPABASE_CA_FILE": argv[1], "WA_API_POOL_SIZE": "3", "WA_WORKER_POOL_SIZE": "2",
     "POSTGRES_PASSWORD": hexa(), "REDIS_PASSWORD": hexa(), "EVOLUTION_REDIS_PASSWORD": hexa(),
+    "EVOLUTION_REDIS_LID_PASSWORD": hexa(),
     "EVOLUTION_API_KEY": hexa(), "AUTH_PEPPER": hexa(),
     "DATA_ENCRYPTION_KEY": base64.urlsafe_b64encode(secrets.token_bytes(32)).decode(),
     "PORTAL_SERVICE_TOKEN": hexa(),
@@ -343,7 +344,9 @@ httpx.post(f"{API}/api/v1/messages/send-document", headers=CABECALHOS, json=corp
 - `GET /whatsapp/api/v1/labels` → `{"items": [{"id", "name", "color", "instance_id", "updated_at"}]}`. `color` é o índice de cor do WhatsApp (0 a 19).
 - `POST /whatsapp/api/v1/labels/lookup` com `{"instance_id", "phones": [até 200]}` → `{"items": {"5511999999999": ["7", "9"]}}`.
 
-O banco guarda só o HMAC do telefone (como nas mensagens). Contas com endereçamento LID têm o vínculo LID → telefone aprendido nas mensagens recebidas.
+O banco guarda só o HMAC do telefone (como nas mensagens). O WhatsApp identifica muitas conversas etiquetadas pelo **LID** (código interno), e a Evolution 2.3.7 troca o LID pelo telefone nas mensagens. Por isso o worker lê o vínculo LID → telefone direto do armazenamento do Baileys no Redis da Evolution, com o usuário `lidreader` (só `HGET` em `evolution:instance:*`, senha `EVOLUTION_REDIS_LID_PASSWORD`). Sem vínculo ainda, o LID fica pendente (cifrado) e o worker tenta de novo a cada ciclo, por até 7 dias.
+
+Se as etiquetas criadas no celular não chegarem, veja se a coleção `regular` sincronizou. No Redis da Evolution, os campos `app-state-sync-version-*` da instância precisam incluir `regular`. Em 30/11/2026, uma sessão antiga falhava com `bad decrypt`, e reconectar o número pelo QR resolveu.
 
 ## Atualizar só o WhatsApp
 

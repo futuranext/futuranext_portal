@@ -1,8 +1,7 @@
 """Etiquetas do WhatsApp Business e envio de PDF, com PostgreSQL real (migração 0015)."""
 import base64
 
-from conftest import INSTANCE_A, INSTANCE_B, WEBHOOK_SECRET, issue_key
-
+import httpx
 from backend.app.events import normalize_event
 from backend.app.providers import (
     WEBHOOK_EVENTS,
@@ -10,6 +9,7 @@ from backend.app.providers import (
     EvolutionProvider,
 )
 from backend.app.worker import dispatch_one, process_events, sync_gateway
+from conftest import INSTANCE_A, INSTANCE_B, WEBHOOK_SECRET, issue_key
 
 PHONE = '5511988887777'
 LID = '123456789012345'
@@ -84,6 +84,53 @@ def test_lid_association_is_found_by_phone_after_a_message(client, bot, work):
                                         'message': {'conversation': 'Bom dia'}}, '2')
     work(process_events, NoRegistry())
     assert lookup(bot, PHONE) == {PHONE: ['9']}
+
+
+def test_lid_association_uses_gateway_mapping_or_retries_later(client, bot, rt, work):
+    # Vínculo LID→telefone já conhecido pelo gateway: a etiqueta aparece pelo telefone na hora.
+    rt.provider.pn_for_lid.return_value = PHONE
+    deliver(client, 'LABELS_EDIT', {'id': '5', 'name': '‎Novo cliente', 'color': 1}, '1')
+    deliver(client, 'LABELS_ASSOCIATION', {'type': 'add', 'chatId': f'{LID}@lid', 'labelId': '5'}, '2')
+    work(process_events, NoRegistry())
+    assert lookup(bot, PHONE) == {PHONE: ['5']}
+    assert [item['name'] for item in bot.get('/api/v1/labels').json()['items']] == ['Novo cliente']
+    rt.provider.pn_for_lid.assert_awaited_with(f'wp_{INSTANCE_A}', LID)
+
+    # Vínculo ainda desconhecido: fica pendente (cifrado) e o ciclo de manutenção resolve depois.
+    other_phone, other_lid = '5511977776666', '998877665544'
+    rt.provider.pn_for_lid.return_value = None
+    deliver(client, 'LABELS_ASSOCIATION', {'type': 'add', 'chatId': f'{other_lid}@lid', 'labelId': '5'}, '3')
+    work(process_events, NoRegistry())
+    assert lookup(bot, other_phone) == {other_phone: []}
+    pending = rt.redis.values[f'lid-pending:{INSTANCE_A}']
+    assert len(pending) == 1 and other_lid not in str(pending)
+    rt.provider.pn_for_lid.return_value = other_phone
+    work(sync_gateway)
+    assert lookup(bot, other_phone) == {other_phone: ['5']}
+    assert rt.redis.values[f'lid-pending:{INSTANCE_A}'] == {}
+
+
+def test_evolution_provider_reads_lid_mapping():
+    import asyncio
+    import json
+
+    class Store:
+        async def hget(self, key, field):
+            assert key == 'evolution:instance:evo-uuid'
+            return json.dumps(PHONE) if field == f'lid-mapping-{LID}_reverse' else None
+
+    def handler(request):
+        assert request.url.path == '/instance/fetchInstances'
+        return httpx.Response(200, json=[{'id': 'evo-uuid', 'name': f'wp_{INSTANCE_A}'}])
+
+    async def run():
+        async with httpx.AsyncClient(base_url='http://evolution', transport=httpx.MockTransport(handler)) as http:
+            provider = EvolutionProvider(http, Store())
+            return (await provider.pn_for_lid(f'wp_{INSTANCE_A}', LID),
+                    await provider.pn_for_lid(f'wp_{INSTANCE_A}', '111111'),
+                    await EvolutionProvider(http).pn_for_lid(f'wp_{INSTANCE_A}', LID))
+
+    assert asyncio.run(run()) == (PHONE, None, None)
 
 
 def test_labels_are_tenant_scoped(client, bot, rt, work):

@@ -66,6 +66,8 @@ class Settings(BaseSettings):
     send_interval_seconds: int = Field(default=5, ge=1, le=60,
                                        validation_alias=AliasChoices('WA_SEND_INTERVAL_SECONDS'))
     daily_send_limit: int = Field(default=100, ge=1, le=10000, validation_alias=AliasChoices('WA_DAILY_SEND_LIMIT'))
+    # Usuário só-leitura (HGET) do Redis da Evolution, para o mapeamento LID→telefone das etiquetas.
+    evolution_lid_redis_url: SecretStr = SecretStr('')
 
 
 class Database:
@@ -120,7 +122,10 @@ class Runtime:
                                      headers={'apikey': config.evolution_api_key.get_secret_value(),
                                               'Origin': 'http://backend:8000'})
         from .providers import EvolutionProvider
-        self.provider = EvolutionProvider(self.http)
+        lid_url = config.evolution_lid_redis_url.get_secret_value()
+        self.lid_store = (Redis.from_url(lid_url, decode_responses=True, socket_timeout=2, socket_connect_timeout=2)
+                          if lid_url else None)
+        self.provider = EvolutionProvider(self.http, self.lid_store)
 
     async def open(self):
         await self.db.open()
@@ -156,4 +161,6 @@ class Runtime:
     async def close(self):
         await self.http.aclose()
         await self.redis.aclose()
+        if getattr(self, 'lid_store', None) is not None:
+            await self.lid_store.aclose()
         await self.db.close()

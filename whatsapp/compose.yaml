@@ -54,7 +54,10 @@ services:
     restart: unless-stopped
     environment:
       REDIS_PASSWORD: ${EVOLUTION_REDIS_PASSWORD:?Informe EVOLUTION_REDIS_PASSWORD}
-    command: [sh, -c, 'exec redis-server --appendonly yes --maxmemory 128mb --requirepass "$$REDIS_PASSWORD"']
+      LID_PASSWORD: ${EVOLUTION_REDIS_LID_PASSWORD:?Informe EVOLUTION_REDIS_LID_PASSWORD}
+    # lidreader: usuário só com HGET nas chaves de instância, usado pelo worker para o mapeamento
+    # LID→telefone do Baileys (etiquetas de conversas endereçadas por LID).
+    command: [sh, -c, 'exec redis-server --appendonly yes --maxmemory 128mb --requirepass "$$REDIS_PASSWORD" --user lidreader on ">$$LID_PASSWORD" "~evolution:instance:*" +hget']
     volumes: [evolution_redis_data:/data]
     networks: [gateway_data]
     logging: *logging
@@ -153,10 +156,11 @@ services:
       <<: *backend_env
       WA_DATABASE_URL: ${WA_WORKER_DATABASE_URL:?Informe WA_WORKER_DATABASE_URL (papel wa_worker)}
       WA_DATABASE_POOL_SIZE: ${WA_WORKER_POOL_SIZE:-2}
+      EVOLUTION_LID_REDIS_URL: redis://lidreader:${EVOLUTION_REDIS_LID_PASSWORD}@evolution-redis:6379/0
     volumes: *supabase_ca
     depends_on:
       backend: {condition: service_healthy}
-    networks: [data, gateway, egress]
+    networks: [data, gateway, gateway_data, egress]
     read_only: true
     tmpfs: [/tmp]
     cap_drop: [ALL]

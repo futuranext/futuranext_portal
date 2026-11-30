@@ -73,6 +73,21 @@ class FakeRedis:
             self.expiry[key] = time.time() + int(seconds)
         return value
 
+    async def hset(self, key, field, value):
+        self.values.setdefault(key, {})[field] = value
+
+    async def hget(self, key, field):
+        return (self.values.get(key) or {}).get(field)
+
+    async def hgetall(self, key):
+        return dict(self.values.get(key) or {})
+
+    async def hdel(self, key, field):
+        (self.values.get(key) or {}).pop(field, None)
+
+    async def expire(self, key, seconds):
+        self.expiry[key] = time.time() + seconds
+
     async def xadd(self, *args, **kwargs):
         return '1-0'
 
@@ -213,7 +228,8 @@ def rt(pg, monkeypatch):
         connection=AsyncMock(return_value='connected'), delete=AsyncMock(), disconnect=AsyncMock(),
         send_text=AsyncMock(return_value={'key': {'id': 'provider-message-1'}}),
         send_document=AsyncMock(return_value={'key': {'id': 'provider-document-1'}}),
-        labels=AsyncMock(return_value=[]), configure_webhook=AsyncMock(return_value={}))
+        labels=AsyncMock(return_value=[]), configure_webhook=AsyncMock(return_value={}),
+        pn_for_lid=AsyncMock(return_value=None))
     runtime = build_runtime(pg.api_url, FakeRedis(), provider)
     for instance, tenant in ((INSTANCE_A, pg.tenant_a), (INSTANCE_B, pg.tenant_b)):
         pg.sql('''INSERT INTO whatsapp.instances (id, tenant_id, name, provider_ref, connection_state, webhook_hash,

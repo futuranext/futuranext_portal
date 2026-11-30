@@ -9,6 +9,13 @@ RANKS = {'sent': 1, 'delivered': 2, 'read': 3}
 LABEL_ID = re.compile(r'[0-9A-Za-z_.:-]{1,64}')
 PHONE = re.compile(r'[1-9][0-9]{7,14}')
 LID = re.compile(r'[0-9]{5,30}')
+# O WhatsApp prefixa nomes de etiquetas/listas com marcas de direção (U+200E etc.), invisíveis na tela.
+BIDI_MARKS = re.compile(r'[\u200e\u200f\u202a-\u202e\u2066-\u2069]')
+LID_PENDING_SECONDS = 7 * 86400
+
+
+def label_name(value) -> str:
+    return ' '.join(BIDI_MARKS.sub('', str(value or '')).split())[:100]
 
 
 def chat_reference(jid):
@@ -58,7 +65,7 @@ def normalize_event(event, data):
             label_id = str(row.get('id', ''))
             if not LABEL_ID.fullmatch(label_id):
                 continue
-            name = ' '.join(str(row.get('name') or '').split())[:100] or label_id
+            name = label_name(row.get('name')) or label_id
             result.append({'label_id': label_id, 'name': name, 'color': label_color(row.get('color')),
                            'deleted': row.get('deleted') is True})
         elif event == 'labels.association':
@@ -86,6 +93,41 @@ def normalize_event(event, data):
                 item['lid'] = lid['lid']
             result.append(item)
     return result
+
+
+async def save_alias(conn, tenant, iid, alias_hash, phone_hash):
+    await conn.execute('''
+        INSERT INTO whatsapp.chat_aliases (tenant_id, instance_id, alias_hash, phone_hash, updated_at)
+        VALUES (%s, %s, %s, %s, now())
+        ON CONFLICT (tenant_id, instance_id, alias_hash) DO UPDATE SET phone_hash = EXCLUDED.phone_hash,
+            updated_at = EXCLUDED.updated_at''', (tenant, iid, alias_hash, phone_hash))
+
+
+async def link_lid(rt, conn, tenant, iid, reference, lid) -> bool:
+    """Liga o LID da conversa ao telefone, para o portal achar as etiquetas pelo número.
+
+    A Evolution troca o LID pelo telefone nas mensagens, então o vínculo vem do mapeamento LID→telefone
+    que o próprio WhatsApp entrega ao aparelho conectado. Sem vínculo ainda (contato sem conversa desde
+    a conexão), o LID fica pendente (cifrado no Redis) e o worker tenta de novo por até 7 dias.
+    """
+    from .providers import ProviderError
+    alias = chat_hash(rt, tenant, {'lid': lid})
+    pending = f'lid-pending:{iid}'
+    if await fetch_one(conn, 'SELECT 1 AS ok FROM whatsapp.chat_aliases WHERE tenant_id = %s AND instance_id = %s '
+                             'AND alias_hash = %s', (tenant, iid, alias)):
+        await rt.redis.hdel(pending, alias)
+        return True
+    try:
+        phone = await rt.provider.pn_for_lid(reference, lid)
+    except ProviderError:
+        phone = None
+    if not phone or not PHONE.fullmatch(phone):
+        await rt.redis.hset(pending, alias, rt.seal({'lid': lid}))
+        await rt.redis.expire(pending, LID_PENDING_SECONDS)
+        return False
+    await save_alias(conn, tenant, iid, alias, rt.digest(f'{tenant}:{phone}'))
+    await rt.redis.hdel(pending, alias)
+    return True
 
 
 async def process_event(rt, conn, event):
@@ -130,6 +172,8 @@ async def process_event(rt, conn, event):
                 (tenant, iid, data['label_id'], data['name'], data['color']))
     elif event['type'] == 'labels.association':
         target = chat_hash(rt, tenant, data)
+        if 'lid' in data:
+            await link_lid(rt, conn, tenant, iid, instance['provider_ref'], data['lid'])
         if data['action'] == 'add':
             await conn.execute('''
                 INSERT INTO whatsapp.chat_labels (tenant_id, instance_id, chat_hash, label_id)
@@ -151,12 +195,7 @@ async def process_event(rt, conn, event):
     else:
         phone_hash = rt.digest(f'{tenant}:{data["phone"]}')
         if data.get('lid'):
-            await conn.execute('''
-                INSERT INTO whatsapp.chat_aliases (tenant_id, instance_id, alias_hash, phone_hash, updated_at)
-                VALUES (%s, %s, %s, %s, now())
-                ON CONFLICT (tenant_id, instance_id, alias_hash) DO UPDATE SET phone_hash = EXCLUDED.phone_hash,
-                    updated_at = EXCLUDED.updated_at''',
-                (tenant, iid, chat_hash(rt, tenant, {'lid': data['lid']}), phone_hash))
+            await save_alias(conn, tenant, iid, chat_hash(rt, tenant, {'lid': data['lid']}), phone_hash)
         if data['message'].strip().upper() in ('SAIR', 'PARAR', 'STOP', 'CANCELAR'):
             await suppress(rt, conn, tenant, phone_hash, 'Solicitação recebida por WhatsApp')
         created = now()

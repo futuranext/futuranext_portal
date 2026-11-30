@@ -9,6 +9,7 @@ import random
 import time
 from datetime import timedelta
 
+from cryptography.fernet import InvalidToken
 from fastapi import HTTPException
 
 from .api import recipient_allowed
@@ -19,7 +20,7 @@ from .callbacks import (
     load_destinations,
 )
 from .core import Runtime, Settings, fetch_all, fetch_one, new_id, now
-from .events import label_color, process_event
+from .events import label_color, label_name, link_lid, process_event
 from .providers import WEBHOOK_EVENTS_VERSION, ProviderError
 
 LEASE_SECONDS = 90
@@ -205,7 +206,7 @@ async def store_labels(rt, instance, labels):
     for label in labels[:500]:
         if not isinstance(label, dict):
             continue
-        label_id, name = str(label.get('id') or ''), ' '.join(str(label.get('name') or '').split())[:100]
+        label_id, name = str(label.get('id') or ''), label_name(label.get('name'))
         if label_id and len(label_id) <= 64 and all(c.isalnum() or c in '_.:-' for c in label_id):
             rows.append((instance['tenant_id'], instance['id'], label_id, name or label_id,
                          label_color(label.get('color'))))
@@ -217,6 +218,19 @@ async def store_labels(rt, instance, labels):
                 INSERT INTO whatsapp.labels (tenant_id, instance_id, label_id, name, color)
                 VALUES (%s, %s, %s, %s, %s)
                 ON CONFLICT (tenant_id, instance_id, label_id) DO UPDATE SET color = EXCLUDED.color''', row)
+
+
+async def resolve_pending_lids(rt, instance, limit=50):
+    """Conversas etiquetadas por LID cujo telefone ainda não era conhecido (ver events.link_lid)."""
+    pending = await rt.redis.hgetall(f'lid-pending:{instance["id"]}')
+    for alias, sealed in list(pending.items())[:limit]:
+        try:
+            lid = rt.unseal(sealed)['lid']
+        except (InvalidToken, ValueError, KeyError, TypeError):
+            await rt.redis.hdel(f'lid-pending:{instance["id"]}', alias)
+            continue
+        async with rt.db.tx() as conn:
+            await link_lid(rt, conn, instance['tenant_id'], instance['id'], instance['provider_ref'], lid)
 
 
 async def sync_gateway(rt):
@@ -236,6 +250,8 @@ async def sync_gateway(rt):
             if instance['connection_state'] == 'connected' and not await rt.redis.get(f'labels-sync:{iid}'):
                 await store_labels(rt, instance, await rt.provider.labels(instance['provider_ref']))
                 await rt.redis.set(f'labels-sync:{iid}', now().isoformat(), ex=LABEL_SYNC_SECONDS)
+            if instance['connection_state'] == 'connected':
+                await resolve_pending_lids(rt, instance)
         except ProviderError:
             continue
 

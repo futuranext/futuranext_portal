@@ -1,7 +1,10 @@
 """Contrato de provedor e adapter Evolution 2.3.7; sem credenciais nas respostas."""
+import json
 from abc import ABC, abstractmethod
 from urllib.parse import quote
+
 import httpx
+from redis.exceptions import RedisError
 
 
 class ProviderError(Exception):
@@ -44,10 +47,18 @@ class WhatsAppProvider(ABC):
     @abstractmethod
     async def configure_webhook(self, reference: str, webhook_url: str, webhook_secret: str): ...
 
+    async def pn_for_lid(self, reference: str, lid: str) -> str | None:
+        """Telefone de um LID, quando o gateway já conhece o vínculo."""
+        return None
+
 
 class EvolutionProvider(WhatsAppProvider):
-    def __init__(self, http: httpx.AsyncClient):
+    def __init__(self, http: httpx.AsyncClient, lid_store=None, lid_prefix: str = 'evolution'):
         self.http = http
+        # Leitura (usuário ACL só com HGET) do armazenamento de chaves do Baileys no Redis da Evolution,
+        # onde fica o mapeamento LID→telefone. A Evolution 2.3.7 não expõe esse mapeamento na API.
+        self.lid_store, self.lid_prefix = lid_store, lid_prefix
+        self.instance_ids: dict[str, str] = {}
 
     async def request(self, method: str, path: str, payload=None, sending=False):
         try:
@@ -105,6 +116,32 @@ class EvolutionProvider(WhatsAppProvider):
             'number': phone, 'mediatype': 'document', 'mimetype': document['mimetype'],
             'fileName': document['file_name'], 'media': document['base64'], 'caption': caption,
         }, sending=True)
+
+    async def instance_uuid(self, reference):
+        if reference not in self.instance_ids:
+            data = await self.request('GET', f'/instance/fetchInstances?instanceName={self.ref(reference)}')
+            for item in data if isinstance(data, list) else []:
+                item = item.get('instance', item) if isinstance(item, dict) else {}
+                if item.get('name', item.get('instanceName')) == reference and item.get('id'):
+                    self.instance_ids[reference] = str(item['id'])
+        return self.instance_ids.get(reference)
+
+    async def pn_for_lid(self, reference, lid):
+        if self.lid_store is None or not str(lid).isdigit():
+            return None
+        uuid = await self.instance_uuid(reference)
+        if not uuid:
+            return None
+        try:
+            raw = await self.lid_store.hget(f'{self.lid_prefix}:instance:{uuid}', f'lid-mapping-{lid}_reverse')
+        except (RedisError, OSError):
+            raise ProviderError('LID_STORE_UNAVAILABLE', retryable=True) from None
+        try:
+            value = json.loads(raw) if raw else None
+        except ValueError:
+            return None
+        phone = str(value or '').split('@')[0].split(':')[0]
+        return phone if phone.isdigit() else None
 
     async def labels(self, reference):
         data = await self.request('GET', f'/label/findLabels/{self.ref(reference)}')
