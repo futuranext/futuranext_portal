@@ -117,7 +117,9 @@ def test_evolution_provider_reads_lid_mapping():
     class Store:
         async def hget(self, key, field):
             assert key == 'evolution:instance:evo-uuid'
-            return json.dumps(PHONE) if field == f'lid-mapping-{LID}_reverse' else None
+            values = {f'lid-mapping-{LID}_reverse': json.dumps(json.dumps(PHONE)),  # formato da Evolution
+                      'lid-mapping-222222_reverse': json.dumps('5511900001111')}
+            return values.get(field)
 
     def handler(request):
         assert request.url.path == '/instance/fetchInstances'
@@ -127,10 +129,11 @@ def test_evolution_provider_reads_lid_mapping():
         async with httpx.AsyncClient(base_url='http://evolution', transport=httpx.MockTransport(handler)) as http:
             provider = EvolutionProvider(http, Store())
             return (await provider.pn_for_lid(f'wp_{INSTANCE_A}', LID),
+                    await provider.pn_for_lid(f'wp_{INSTANCE_A}', '222222'),
                     await provider.pn_for_lid(f'wp_{INSTANCE_A}', '111111'),
                     await EvolutionProvider(http).pn_for_lid(f'wp_{INSTANCE_A}', LID))
 
-    assert asyncio.run(run()) == (PHONE, None, None)
+    assert asyncio.run(run()) == (PHONE, '5511900001111', None, None)
 
 
 def test_labels_are_tenant_scoped(client, bot, rt, work):

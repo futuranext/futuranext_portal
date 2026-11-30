@@ -136,10 +136,15 @@ class EvolutionProvider(WhatsAppProvider):
             raw = await self.lid_store.hget(f'{self.lid_prefix}:instance:{uuid}', f'lid-mapping-{lid}_reverse')
         except (RedisError, OSError):
             raise ProviderError('LID_STORE_UNAVAILABLE', retryable=True) from None
-        try:
-            value = json.loads(raw) if raw else None
-        except ValueError:
-            return None
+        # A Evolution grava o valor serializado duas vezes ("\"5511...\""); aceita uma ou duas camadas.
+        value = raw
+        for _ in range(2):
+            if not isinstance(value, str) or not value.startswith('"'):
+                break
+            try:
+                value = json.loads(value)
+            except ValueError:
+                return None
         phone = str(value or '').split('@')[0].split(':')[0]
         return phone if phone.isdigit() else None
 
