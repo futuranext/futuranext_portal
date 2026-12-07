@@ -30,7 +30,7 @@ A solicitação atual do usuário define o escopo. Mudanças rotineiras e revers
 | Asaas | Criação automática do cliente (`cus_…`) com notificações pagas desativadas. Chave da API e token de webhook configurados no runtime em 17/11/2026. Conferir o webhook no painel Asaas e homologar o checkout |
 | Integrações externas | Contratos implementados. `FN_EXTERNAL_INTEGRATIONS` pendente no runtime consultado |
 | Cotação de Seguros (Equinos) | Publicado em 30/11/2026: API `futuranext-api:4409055`, serviço `futuranext-cotacao` (api e worker), WhatsApp `futuranext-whatsapp:4409055` com etiquetas, Caddy e Pages. Dados do MongoDB importados. O **bot roda no computador da Equinos** (projeto RPA, lendo a fila `cotacao.inbound_events`); o worker do Droplet fica desligado. Número da Equinos conectado; faltam webhook e chave no `.env` (C10 de [COTACAO_SEGUROS.md](docs/COTACAO_SEGUROS.md)) |
-| Droplet | 1 GB de RAM, 1 vCPU e 1 GB de swap, com uso de swap. Redimensionar antes de parear mais números |
+| Droplet | 2 GB de RAM, 1 vCPU, disco mantido em 25 GB (permite voltar ao plano menor) e 1 GB de swap. Redimensionado em 07/12/2026: com 1 GB, Evolution, backend e worker do WhatsApp ficaram `unhealthy` por falta de memória |
 | Certificados fiscais | Chave mestra presente. Operação fiscal real depende de executor e homologação |
 | Homologação | Topologia proposta nos documentos. Esta revisão confirmou o ambiente de produção |
 
