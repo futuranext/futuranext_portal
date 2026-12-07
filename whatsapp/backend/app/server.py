@@ -2,6 +2,7 @@
 import asyncio
 import json
 import logging
+import traceback
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, HTTPException, Request
@@ -35,6 +36,12 @@ app = FastAPI(title='Plataforma WhatsApp — API própria', version='0.4.0', lif
               openapi_url='/openapi.json' if _settings.docs_enabled else None, redoc_url=None)
 
 
+def request_route(request: Request) -> str:
+    """Modelo da rota (ex.: /internal/webhooks/evolution/{instance_id}), sem ids nem query string."""
+    route = request.scope.get('route')
+    return getattr(route, 'path', None) or 'unmatched'
+
+
 def error_response(request, status, code, message, headers=None):
     return JSONResponse({'error': {'code': code, 'message': message,
         'request_id': getattr(request.state, 'request_id', '')}}, status_code=status, headers=headers)
@@ -53,8 +60,12 @@ async def security(request: Request, call_next):
         request._body = b''.join(chunks)
     try:
         response = await call_next(request)
-    except Exception:
-        print(json.dumps({'level': 'error', 'event': 'request_failed', 'request_id': request.state.request_id}), flush=True)
+    except Exception as exc:
+        # Tipo, rota e pilha (sem variáveis locais nem corpo da requisição) para diagnosticar o 503.
+        print(json.dumps({'level': 'error', 'event': 'request_failed', 'request_id': request.state.request_id,
+                          'method': request.method, 'route': request_route(request),
+                          'error': type(exc).__name__,
+                          'traceback': ''.join(traceback.format_exception(exc))[-4000:]}), flush=True)
         response = error_response(request, 503, 'SERVICE_UNAVAILABLE', 'Serviço temporariamente indisponível.')
     response.headers['Cache-Control'] = 'no-store'
     response.headers['X-Content-Type-Options'] = 'nosniff'

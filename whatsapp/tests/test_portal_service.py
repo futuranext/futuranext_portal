@@ -94,6 +94,64 @@ def test_failed_gateway_creation_is_retried(service, rt):
     rt.provider.delete.assert_awaited_once()
 
 
+@pytest.mark.parametrize('code', ['GATEWAY_HTTP_404', 'GATEWAY_HTTP_400', 'GATEWAY_HTTP_500'])
+def test_connect_recreates_instance_missing_or_broken_in_gateway(service, rt, code):
+    tenant = rt.pg.tenant_a
+    instance_id = create(service, tenant)['instance']['id']
+    [before] = rt.pg.sql('SELECT webhook_hash FROM whatsapp.instances')
+    accept_terms(rt, tenant)
+    rt.provider.connection.side_effect = ProviderError('GATEWAY_HTTP_404')
+    rt.provider.connect.side_effect = [ProviderError(code), {'base64': 'data:image/png;base64,AAAA'}]
+    assert service.post(base(tenant) + '/connect').status_code == 202
+    rt.provider.delete.assert_awaited_once()
+    assert rt.provider.create.await_count == 2
+    # A instância segue a mesma (chaves e webhook do bot continuam valendo); só o segredo do gateway muda.
+    [after] = rt.pg.sql('SELECT id, connection_state, webhook_hash FROM whatsapp.instances')
+    assert str(after['id']) == instance_id and after['connection_state'] == 'disconnected'
+    assert after['webhook_hash'] != before['webhook_hash']
+    assert rt.provider.create.await_args.args[2] != rt.provider.create.await_args_list[0].args[2]
+    assert service.get(base(tenant) + '/qr').json()['base64'].startswith('data:image/png')
+    assert rt.pg.sql("SELECT count(*) AS n FROM whatsapp.audit_events WHERE action = 'instance.recreate'")[0]['n'] == 1
+
+
+def test_connect_does_not_recreate_when_gateway_is_down(service, rt):
+    tenant = rt.pg.tenant_a
+    create(service, tenant)
+    accept_terms(rt, tenant)
+    rt.provider.connection.return_value = 'disconnected'
+    rt.provider.connect.side_effect = ProviderError('GATEWAY_UNAVAILABLE', retryable=True)
+    assert service.post(base(tenant) + '/connect').status_code == 503
+    rt.provider.delete.assert_not_awaited()
+    assert rt.provider.create.await_count == 1
+
+
+def test_connect_reports_failed_recreation(service, rt):
+    tenant = rt.pg.tenant_a
+    create(service, tenant)
+    accept_terms(rt, tenant)
+    rt.provider.connection.return_value = 'disconnected'
+    rt.provider.connect.side_effect = ProviderError('GATEWAY_HTTP_404')
+    rt.provider.create.side_effect = ProviderError('GATEWAY_HTTP_500')
+    assert service.post(base(tenant) + '/connect').status_code == 503
+    # Estado "error": o próximo "Conectar" no portal passa por /instance e tenta criar de novo.
+    [stored] = rt.pg.sql('SELECT connection_state FROM whatsapp.instances')
+    assert stored['connection_state'] == 'error'
+
+
+def test_unexpected_error_logs_route_and_traceback(service, rt, monkeypatch, capsys):
+    from backend.app import portal_service
+
+    async def broken(*_):
+        raise RuntimeError('pool esgotado')
+    monkeypatch.setattr(portal_service, 'current_instance', broken)
+    tenant = rt.pg.tenant_a
+    response = service.get(base(tenant))
+    assert response.status_code == 503
+    [line] = [json.loads(item) for item in capsys.readouterr().out.splitlines() if 'request_failed' in item]
+    assert line['route'] == '/service/v1/tenants/{tenant_id}/whatsapp' and line['error'] == 'RuntimeError'
+    assert 'pool esgotado' in line['traceback'] and str(tenant) not in json.dumps(line)
+
+
 def test_webhook_secret_is_shown_once_and_feeds_worker(service, rt, work):
     tenant = rt.pg.tenant_a
     create(service, tenant)

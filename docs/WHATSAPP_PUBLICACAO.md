@@ -407,7 +407,8 @@ Do mais simples para o mais drástico. Detalhes em [WHATSAPP_POSTGRES.md](WHATSA
 | `whatsapp-api` não fica pronto | `docker logs --tail 80 futuranext-whatsapp-backend-1`. Senha do `wa_api`: repita o último comando do W6. `MaxClientsInSessionMode`: reduza `WA_API_POOL_SIZE`/`WA_WORKER_POOL_SIZE` ou aumente o Pool Size no Supabase |
 | "A ferramenta WhatsApp não está liberada" | Licença inativa ou vencida. Ative **Conexão WhatsApp** em **Administração › Licenças** |
 | "Aceite os termos de uso pelo link enviado por e-mail" | Quem clicou em conectar ainda não aceitou os termos. O aceite vale por usuário |
-| "Serviço de WhatsApp indisponível" | `docker compose --env-file .env -f compose.yaml ps` em `/opt/futuranext/whatsapp`. Veja `docker logs --tail 80 futuranext-whatsapp-backend-1` |
+| "Serviço de WhatsApp indisponível" | `docker compose --env-file .env -f compose.yaml ps` em `/opt/futuranext/whatsapp`. `backend`, `worker` e `evolution` `unhealthy` ao mesmo tempo costumam indicar falta de memória (`free -m`): reinicie os três e aumente o Droplet. A causa de cada 503 aparece em `docker logs futuranext-whatsapp-backend-1 2>&1 \| grep request_failed` (rota, tipo do erro e pilha) |
+| Número trocado ou aparelho removido no celular | "Conectar WhatsApp" recria sozinho a instância na Evolution quando ela some ou a sessão antiga quebra (evento `instance_recreated` no log do backend). Chaves e webhook do bot continuam valendo |
 | E-mail de aceite não chega | Confira a caixa de spam e as variáveis `FN_ZOHO_MAIL_*`. Depois de 2 minutos é possível reenviar |
 | "Este link de aceite não vale para a sua conta" | O link foi aberto com outra conta ou outro e-mail foi pedido depois. Envie um novo e-mail e abra o mais recente |
 | QR Code não aparece | Veja `docker logs --tail 80 futuranext-whatsapp-evolution-1`. Clique em **Gerar QR Code** de novo (até 3 vezes por minuto) |

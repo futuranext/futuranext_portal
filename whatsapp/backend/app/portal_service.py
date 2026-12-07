@@ -6,6 +6,8 @@ no portal (futuranext.organizations). Como defesa adicional, o banco confirma a 
 antes de criar ou conectar e o aceite do usuário (X-Actor-Id) antes de exibir o QR Code.
 """
 import hmac
+import json
+import re
 import secrets
 from typing import Annotated
 from uuid import UUID
@@ -180,9 +182,15 @@ async def ensure_instance(body: InstanceRequest, tenant: Tenant, request: Reques
         return await overview(rt, tenant, await current_instance(rt, tenant))
     except errors.ForeignKeyViolation:
         fail(404, 'TENANT_NOT_FOUND', 'Empresa não encontrada no portal.')
+    # A tentativa anterior pode ter criado a instância no gateway sem confirmação.
+    changes = await provision(rt, tenant, doc, secret, replace=retrying)
+    return await overview(rt, tenant, {**doc, **changes})
+
+
+async def provision(rt, tenant: str, doc, secret: str, *, replace: bool):
+    """Cria a instância no gateway com o segredo já gravado; `replace` apaga a anterior antes."""
     try:
-        if retrying:
-            # A tentativa anterior pode ter criado a instância no gateway sem confirmação.
+        if replace:
             await rt.provider.delete(doc['provider_ref'])
         await rt.provider.create(doc['provider_ref'],
             f'{rt.config.webhook_base_url}/internal/webhooks/evolution/{doc["id"]}', secret)
@@ -192,7 +200,24 @@ async def ensure_instance(body: InstanceRequest, tenant: Tenant, request: Reques
     await update_instance(rt, tenant, doc['id'], changes)
     if changes['connection_state'] == 'error':
         fail(503, changes['last_error'], 'O gateway não confirmou a criação. Tente novamente em instantes.')
-    return await overview(rt, tenant, {**doc, **changes})
+    return changes
+
+
+# Respostas do gateway que indicam instância apagada (404) ou sessão antiga quebrada depois de o
+# aparelho ser removido no celular. Gateway fora do ar ou lento não entra: recriar não ajudaria.
+STALE_SESSION = re.compile(r'GATEWAY_HTTP_(400|404|5\d\d)$')
+
+
+async def recreate(rt, tenant: str, doc, request: Request):
+    """Apaga e recria no gateway a instância de um número já desconectado, mantendo id e chaves."""
+    secret = secrets.token_urlsafe(32)
+    async with rt.db.tx(tenant) as conn:
+        await conn.execute('UPDATE whatsapp.instances SET webhook_hash = %s, webhook_secret = %s '
+                           'WHERE id = %s AND tenant_id = %s',
+                           (rt.digest(secret), rt.seal(secret), doc['id'], tenant))
+        await rt.audit(conn, tenant, actor(request), 'instance.recreate', doc['id'])
+    await rt.redis.delete(f'qr:{doc["id"]}')
+    await provision(rt, tenant, doc, secret, replace=True)
 
 
 @router.post('/connect', status_code=202)
@@ -208,7 +233,17 @@ async def connect(tenant: Tenant, request: Request):
     await rt.limit(f'connect:{doc["id"]}', 3)
     async with rt.db.tx(tenant) as conn:
         await rt.audit(conn, tenant, actor(request), 'instance.connect', doc['id'])
-    await cache_qr(rt, doc['id'], await rt.provider.connect(doc['provider_ref']))
+    try:
+        data = await rt.provider.connect(doc['provider_ref'])
+    except ProviderError as exc:
+        if not STALE_SESSION.match(exc.code):
+            raise
+        # Instância apagada no gateway ou sessão anterior inválida: recria uma vez e pede o QR de novo.
+        print(json.dumps({'level': 'warning', 'event': 'instance_recreated', 'instance_id': str(doc['id']),
+                          'reason': exc.code}), flush=True)
+        await recreate(rt, tenant, doc, request)
+        data = await rt.provider.connect(doc['provider_ref'])
+    await cache_qr(rt, doc['id'], data)
     return {'status': 'pairing_requested'}
 
 
