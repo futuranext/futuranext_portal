@@ -39,7 +39,7 @@ TERMS = (
         "Só enviarei mensagens a pessoas que se relacionam com a empresa, sem spam nem envio em "
         "massa não solicitado, respeitando a LGPD e os termos do WhatsApp."
     ),
-    "Quem responder SAIR, PARAR, STOP ou CANCELAR deixa de receber mensagens automaticamente.",
+    "Quem responder SAIR, PARAR ou STOP deixa de receber mensagens automaticamente.",
     (
         "As chaves de API e o segredo do webhook são de responsabilidade da empresa e devem "
         "ficar guardados apenas no código do bot."

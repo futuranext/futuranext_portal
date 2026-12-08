@@ -28,6 +28,7 @@ from .modules.fiscal import router as fiscal_router
 from .modules.integrations import webhook_router as integrations_webhook_router
 from .modules.signup import router as signup_router
 from .modules.site_chat import router as site_chat_router
+from .modules.tool_flow import router as tool_flow_router
 from .modules.whatsapp import WhatsAppService
 from .modules.whatsapp import router as whatsapp_router
 from .routes import router
@@ -235,6 +236,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(catalog_router)
     app.include_router(fiscal_router)
     app.include_router(agenda_router)
+    app.include_router(tool_flow_router)
     app.include_router(billing_router)
     app.include_router(whatsapp_router)
     app.include_router(cotacao_router)

@@ -11,7 +11,7 @@ O serviço WhatsApp (`whatsapp/`) deixou de usar MongoDB. Os dados dele agora fi
 | `instances` | `whatsapp.instances` | `UNIQUE (tenant_id, name)`, `UNIQUE provider_ref`, FK `tenant_id → futuranext.organizations(id)` |
 | `api_keys` | `whatsapp.api_keys` + `whatsapp.api_key_instances` | Só o HMAC do segredo. `instance_ids` virou tabela com FKs compostas (`tenant_id, key_id`) e (`tenant_id, instance_id`) |
 | `messages` | `whatsapp.messages` | Idempotência: índice único parcial (`tenant_id, instance_id, idempotency_key`) para saída. Entrada: único (`tenant_id, instance_id, provider_message_id`). Telefone e texto cifrados (Fernet) |
-| `suppressions` | `whatsapp.suppressions` | Opt-out do destinatário (SAIR/PARAR/STOP/CANCELAR) |
+| `suppressions` | `whatsapp.suppressions` | Opt-out do destinatário (SAIR/PARAR/STOP) |
 | `consents` | não migrada | O envio exige só a ausência de opt-out. `POST /consents` continua respondendo `410` |
 | `gateway_events` | `whatsapp.gateway_events` | PK = HMAC do evento (deduplicação). FK composta para a instância |
 | `callback_destinations` | `whatsapp.callback_destinations` | URL e segredo cifrado do webhook do bot |

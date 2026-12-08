@@ -333,6 +333,7 @@ export async function renderAgenda(target, {tenant, tool, signal, canEdit}) {
   const content = element('div', {class: 'stack'});
   const feedback = statusMessage();
   const tabs = [['agenda', 'Agenda'], ['catalog', 'Cadastros'], ['conversation', 'Configuração de conversa']];
+  if (tool.slug === 'barbearia') tabs.push(['flow', 'Fluxo de conversação']);
   const navigation = element('nav', {class: 'form-actions', 'aria-label': 'Seções da agenda'});
   const controls = new Map(tabs.map(([key, label]) => {
     const tab = button(label, true);
@@ -381,6 +382,16 @@ export async function renderAgenda(target, {tenant, tool, signal, canEdit}) {
       const active = key === selected;
       control.setAttribute('aria-pressed', String(active));
       control.className = active ? 'button' : 'button secondary';
+    }
+    if (selected === 'flow') {
+      const holder = element('div', {class: 'stack'});
+      content.replaceChildren(holder);
+      void import('../flow-editor.js')
+        .then(({renderFlowEditor}) => renderFlowEditor(holder, {path: base.replace(/\/agenda$/, '/flow'), canEdit, signal}))
+        .catch((error) => {
+          if (!signal?.aborted) holder.replaceChildren(notice(error instanceof UserMessage ? error.message : 'Não foi possível carregar o fluxo.', true));
+        });
+      return;
     }
     const sections = selected === 'catalog' ? catalogView(model, canEdit, save)
       : selected === 'conversation' ? conversationView(model.conversation, canEdit, save)

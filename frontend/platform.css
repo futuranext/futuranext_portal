@@ -138,3 +138,7 @@ p { overflow-wrap: anywhere; }
 .list-filter { max-width: 32rem; }
 
 .offer-price { margin: 0; font-weight: 700; color: var(--navy); }
+.check-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr)); gap: .35rem .9rem; }
+.edit-disclosure fieldset { border: 1px solid var(--border); border-radius: 8px; padding: .6rem .8rem; margin: 0; }
+.edit-disclosure legend { font-weight: 600; padding: 0 .3rem; }
+.edit-disclosure .edit-disclosure { margin-left: .6rem; }

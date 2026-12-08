@@ -33,6 +33,7 @@ A solicitação atual do usuário define o escopo. Mudanças rotineiras e revers
 | Droplet | 2 GB de RAM, 1 vCPU, disco mantido em 25 GB (permite voltar ao plano menor) e 1 GB de swap. Redimensionado em 07/12/2026: com 1 GB, Evolution, backend e worker do WhatsApp ficaram `unhealthy` por falta de memória |
 | Certificados fiscais | Chave mestra presente. Operação fiscal real depende de executor e homologação |
 | Homologação | Topologia proposta nos documentos. Esta revisão confirmou o ambiente de produção |
+| Barber Manager | Em 08/12/2026: ferramenta `barbearia` renomeada e fluxo de conversação editável por empresa (`0017_barber_manager`, modelo na Barbearia Stylus). **Ainda não publicado.** Proposta completa aguardando aprovação em [BARBER_MANAGER.md](docs/BARBER_MANAGER.md) |
 
 Segredos, senhas de usuários, tokens OAuth e certificados permanecem na configuração privada do ambiente.
 
@@ -148,7 +149,7 @@ Os registros e licenças iniciais são criados pela migração `0003_tools`.
 | CCP - Clegio Clemente Pavan | `ccp` | `nfse` |
 | PetCamp | `petcamp` | `nfse-consulta` |
 | Estetica Paraiso | `estetica-paraiso` | `clinica` |
-| Barbearia Stylus | `barbearia-stylus` | `barbearia` |
+| Barbearia Stylus | `barbearia-stylus` | `barbearia` (Barber Manager, fluxo modelo) |
 
 O nome histórico da CCP foi mantido conforme o cadastro solicitado. O catálogo também inclui `whatsapp`. Um cliente pode contratar vários serviços, como hospedagem e WhatsApp.
 
@@ -236,9 +237,9 @@ Use uma conta de teste controlada para validar exclusão. A migração também a
 
 ## 6. Ferramentas e suas regras
 
-### Agenda de estética e barbearia
+### Agenda de estética e Barber Manager
 
-Slugs `clinica` e `barbearia`. Base da API `/api/v1/tenants/{tenant_id}/tools/{tool_slug}/agenda`.
+Slugs `clinica` e `barbearia` (produto **Barber Manager** desde a `0017`). Base da API `/api/v1/tenants/{tenant_id}/tools/{tool_slug}/agenda`.
 
 Implementa profissionais, serviços, produtos oferecidos, expediente, agendamentos, bloqueios, mensagens e métricas, com dados isolados por empresa e ferramenta.
 
@@ -258,6 +259,8 @@ Implementa profissionais, serviços, produtos oferecidos, expediente, agendament
 - `cancellation_notice_minutes` é armazenado. O cancelamento manual ainda precisa incorporar esse prazo, caso a regra seja exigida nesse fluxo.
 
 O painel manual funciona. O chatbot conversacional e sua ligação com o WhatsApp continuam pendentes.
+
+**Fluxo de conversação (Barber Manager).** `futuranext.tool_flows` guarda por empresa o fluxo do bot (assistente, regras, etapas, intenções, mensagens, FAQ), validado em `backend/app/modules/tool_flow.py`. O fluxo da Barbearia Stylus é o modelo (`is_template`) e empresas novas recebem uma cópia no primeiro acesso. Edição em **Administração → Empresas** e na aba **Fluxo de conversação** da ferramenta. Detalhes e a proposta das próximas fases em [BARBER_MANAGER.md](docs/BARBER_MANAGER.md).
 
 ### CCP e PetCamp
 
@@ -292,14 +295,14 @@ Slug `cotacao-seguros`. O portal de agentes e o bot vieram de `C:\RPA\RPA_Cotaca
 - **Bot:** `cotacao/` recebe o webhook assinado do WhatsApp FuturaNext em `/cotacao/webhooks/whatsapp`, grava em `cotacao.inbound_events` e o worker responde com a mesma lógica do projeto original (fluxo, FAQ, OpenAI, SwissRe e PDF). O estado da conversa fica em `cotacao.bot_sessions`.
 - **Dados:** schema privado `cotacao` (`0016_cotacao_seguros`), papel `cotacao_app` com RLS por empresa. `cotacao/scripts/import_mongo.py` copia o MongoDB antigo (somente leitura, idempotente).
 - **Etiquetas:** as etiquetas do WhatsApp Business do número aparecem na lista e no detalhe das conversas, com filtro.
-- **Opt-out:** `SAIR`, `PARAR`, `STOP` e `CANCELAR` bloqueiam o contato no WhatsApp FuturaNext. O texto do bot deixou de sugerir "cancelar" para voltar ao menu.
+- **Opt-out:** `SAIR`, `PARAR` e `STOP` bloqueiam o contato no WhatsApp FuturaNext. `CANCELAR` deixou de bloquear em 08/12/2026 (decisão do Barber Manager). O texto do bot da Equinos não usa "cancelar" para voltar ao menu.
 
 ### WhatsApp
 
 O serviço veio de `C:\Projetos\Api_WhatsApp` e agora fica em [`whatsapp/`](whatsapp/), sem o painel Next.js próprio. Tudo é feito no portal, em **Ferramentas › WhatsApp**: aceite, QR Code, webhook do bot e chaves de API. Publicação e uso pelo bot em [WHATSAPP_PUBLICACAO.md](docs/WHATSAPP_PUBLICACAO.md).
 
 - **Aceite (`0012_whatsapp_consent`).** O administrador da empresa (`cliente_admin`) que vai parear o número recebe um e-mail com o link "Li e aceito". O link leva a `/portal/produtos?ferramenta=whatsapp&empresa=<id>#aceite=<token>`, só vale na sessão do mesmo usuário e expira em 24 horas. O banco guarda apenas o hash do token. Sem aceite, a API recusa conectar, mostrar o QR Code, cadastrar webhook e criar chaves.
-- **Sem consentimento por destinatário.** O envio é bloqueado apenas para quem fez opt-out, respondendo SAIR, PARAR, STOP ou CANCELAR.
+- **Sem consentimento por destinatário.** O envio é bloqueado apenas para quem fez opt-out, respondendo SAIR, PARAR ou STOP. `CANCELAR` chega ao bot, que pede confirmação antes de desmarcar.
 - **Serviço interno.** A API do portal chama `FN_WHATSAPP_SERVICE_URL` (`http://whatsapp-api:8000`) com `FN_WHATSAPP_SERVICE_TOKEN`, nas rotas `/service/v1/tenants/{tenant}/whatsapp`. O tenant do serviço é o UUID da empresa no portal. Há uma instância por empresa, criada automaticamente na primeira conexão.
 - **Dados do serviço (`0013_whatsapp_service`).** O serviço usa o mesmo PostgreSQL, no schema privado `whatsapp`, com os papéis `wa_api` (backend) e `wa_worker` (worker). As tabelas têm RLS forçada, os grants são mínimos e o schema não aparece na Data API. Não há mais MongoDB. Licença (`tenant_products`) e aceite (`whatsapp_consents`) são conferidos no banco. A Evolution continua, temporariamente, com PostgreSQL próprio. Detalhes, mapa dos dados e validação em [WHATSAPP_POSTGRES.md](docs/WHATSAPP_POSTGRES.md).
 - **Webhook do bot.** O cliente cadastra a URL HTTPS pública. O segredo `whsec_...` aparece uma única vez e fica criptografado em `whatsapp.callback_destinations`. O worker recarrega os destinos a cada 10 segundos. Assinatura HMAC-SHA256 em `X-Timestamp`/`X-Signature`, com eventos `message.received`, `message.status` e `instance.connection`.
@@ -398,8 +401,9 @@ Antes de ativar pagamentos reais, configure credenciais e homologue o formato at
 | `0014_commercial` | Preço das ferramentas, compra pelo portal, assinatura mensal no Asaas (liga/desliga por empresa), faturas da assinatura via webhook e teste grátis de 15 dias |
 | `0015_whatsapp_labels` | Etiquetas do WhatsApp Business (`labels`, `chat_labels`, `chat_aliases`), PDFs de saída (`message_media`) e coluna `kind` nas mensagens |
 | `0016_cotacao_seguros` | Schema privado `cotacao` (antes MongoDB da Equinos), papel `cotacao_app`, RLS e função de licença |
+| `0017_barber_manager` | Produto `barbearia` renomeado para Barber Manager e `tool_flows` (fluxo de conversação por empresa, modelo na Barbearia Stylus) |
 
-Head atual `0016_cotacao_seguros`. A readiness exige revisão exata, runtime `fn_app` e RLS ativo. Ao criar migração, ajuste `Database.ready()` e os testes dependentes da revisão.
+Head atual `0017_barber_manager`. A readiness exige revisão exata, runtime `fn_app` e RLS ativo. Ao criar migração, ajuste `Database.ready()` e os testes dependentes da revisão.
 
 Migrações publicadas compõem o histórico. Evoluções posteriores recebem revisão nova, aplicada pela imagem que a contém.
 
@@ -591,7 +595,7 @@ migrate current
 migrate heads
 ~~~
 
-Confira revisão atual e head antes de aplicar. No código atual, head `0016_cotacao_seguros` (publicação em [COTACAO_SEGUROS.md](docs/COTACAO_SEGUROS.md); a `0014` está em [LANCAMENTO_COMERCIAL.md](docs/LANCAMENTO_COMERCIAL.md)). A 0013 cria os papéis `wa_api`/`wa_worker` sem login; ative-os com `python -m app.db_admin setup-whatsapp-roles` (variáveis `WA_API_DB_PASSWORD` e `WA_WORKER_DB_PASSWORD`).
+Confira revisão atual e head antes de aplicar. No código atual, head `0017_barber_manager` (publicação em [COTACAO_SEGUROS.md](docs/COTACAO_SEGUROS.md); a `0014` está em [LANCAMENTO_COMERCIAL.md](docs/LANCAMENTO_COMERCIAL.md)). A 0013 cria os papéis `wa_api`/`wa_worker` sem login; ative-os com `python -m app.db_admin setup-whatsapp-roles` (variáveis `WA_API_DB_PASSWORD` e `WA_WORKER_DB_PASSWORD`).
 
 ### Backup antes da migração
 
@@ -748,6 +752,7 @@ São caminhos da máquina do responsável. Em outro ambiente, solicite localiza�
 - [Atualizar a API no Droplet](docs/ATUALIZAR_API.md)
 - [Publicar e usar o WhatsApp](docs/WHATSAPP_PUBLICACAO.md)
 - [Cotação de Seguros (Equinos): publicação, virada e operação](docs/COTACAO_SEGUROS.md)
+- [Barber Manager: proposta de arquitetura e fluxo de conversação](docs/BARBER_MANAGER.md)
 - [Implantação histórica](docs/DEPLOY_DIGITALOCEAN.md) e [primeira publicação](docs/PRIMEIRA_PUBLICACAO.md)
 
 Guias antigos mencionam `0009_billing`, entrega manual da senha, ZIP ou desativação de deploy automático. Este README registra a instalação inspecionada com `0010`, Zoho inicial e Pages por GitHub. Confira código e ambiente ao retomar uma tarefa.

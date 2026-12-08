@@ -29,7 +29,7 @@ A emissão é manual por competência. Pagamento e liberação de licença são 
 | CCP - Clegio Clemente Pavan | **Emissor de NFS-e em lote** com cadastro do prestador e parâmetros fiscais, certificado A1, validade e modelos vazios genérico e compatível com o robô CCP. |
 | PetCamp | **Consulta de NFS-e** com cadastro de CNPJs, certificado A1 e validade. |
 | Estetica Paraiso | **Chatbot para Clínicas de Estética** com profissionais, expediente, serviços, produtos, bloqueios, agendamentos e acompanhamento. |
-| Barbearia Stylus | **Chatbot para Barbearias** com os mesmos recursos e dados próprios. |
+| Barbearia Stylus | **Barber Manager** com os mesmos recursos, dados próprios e a aba **Fluxo de conversação** (o fluxo da Stylus é o modelo das novas barbearias). Veja [BARBER_MANAGER.md](BARBER_MANAGER.md). |
 
 Configure [as integrações externas](INTEGRACOES_EXTERNAS.md) por UUID de empresa para oferecer a URL da Equinos, habilitar o painel WhatsApp e ligar seus webhooks. Só a conta já provisionada no serviço externo pode abrir o painel daquele serviço. Mantenha o bot da Equinos na máquina em que já opera.
 

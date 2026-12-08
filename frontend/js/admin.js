@@ -77,6 +77,34 @@ function productValues(data) {
   };
 }
 
+// Fluxo de conversação do Barber Manager no perfil da empresa. Carrega ao abrir a seção.
+function flowSection(company) {
+  const body = element('div', {class: 'stack compact'});
+  const section = element('details', {class: 'edit-disclosure'}, element('summary', {}, 'Fluxo de conversação · Barber Manager'), body);
+  let loaded = false;
+  section.addEventListener('toggle', async () => {
+    if (!section.open || loaded) return;
+    loaded = true;
+    body.replaceChildren(notice('Carregando…'));
+    try {
+      const [licenses, catalogItems] = await Promise.all([
+        api(`${clientsPath}/${resource(company.id)}/licenses`), api(productsPath),
+      ]);
+      const barber = catalogItems.find((item) => item.slug === 'barbearia');
+      if (!barber || !licenses.some((license) => license.product_id === barber.id && license.active)) {
+        body.replaceChildren(muted('Esta empresa não tem licença ativa do Barber Manager.'));
+        return;
+      }
+      const {renderFlowEditor} = await import('./flow-editor.js');
+      await renderFlowEditor(body, {path: `${clientsPath}/${resource(company.id)}/flows/barbearia`, canEdit: true});
+    } catch (error) {
+      loaded = false;
+      body.replaceChildren(notice(error instanceof UserMessage ? error.message : 'Não foi possível carregar o fluxo.', true));
+    }
+  });
+  return section;
+}
+
 async function catalog(canEdit, products) {
   const path = products ? productsPath : clientsPath;
   const label = products ? 'produto' : 'empresa';
@@ -106,7 +134,7 @@ async function catalog(canEdit, products) {
         summary.textContent = title();
         return savedMessage('Alterações salvas.', saved.billing_customer);
       });
-      return element('details', {class: 'edit-disclosure'}, summary, form);
+      return element('details', {class: 'edit-disclosure'}, summary, form, products ? null : flowSection(item));
     }));
     filter.querySelector('input').dispatchEvent(new Event('input'));
     if (!records.length) list.append(muted(products ? 'Nenhum produto cadastrado.' : 'Nenhuma empresa disponível.'));

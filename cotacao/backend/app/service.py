@@ -225,7 +225,7 @@ def deliver(request: Request, phone: str, message: str) -> None:
         messages = {
             'WHATSAPP_NOT_CONFIGURED': 'O WhatsApp da cotação ainda não foi configurado pela FuturaNext.',
             'NOT_CONNECTED': 'O WhatsApp da empresa está desconectado. Reconecte em Ferramentas › WhatsApp.',
-            'OPTED_OUT': 'Este cliente pediu para não receber mensagens (respondeu SAIR, PARAR, STOP ou CANCELAR).',
+            'OPTED_OUT': 'Este cliente pediu para não receber mensagens (respondeu SAIR, PARAR ou STOP).',
             'RATE_LIMIT': 'Muitos envios em pouco tempo. Aguarde alguns instantes.',
         }
         raise HTTPException(409 if error.code in messages else 503,

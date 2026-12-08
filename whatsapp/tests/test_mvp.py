@@ -210,6 +210,17 @@ def test_received_message_and_stop_keyword_create_suppression(bot, rt, work):
     assert rt.pg.sql('SELECT count(*) AS total FROM whatsapp.suppressions')[0]['total'] == 1
 
 
+def test_cancelar_reaches_the_bot_without_opting_out(bot, rt, work):
+    inbound = {'key': {'id': 'inbound-cancelar', 'remoteJid': f'{PHONE}@s.whatsapp.net'},
+               'message': {'conversation': 'Cancelar'}}
+    assert deliver(bot, 'messages.upsert', inbound).status_code == 200
+    work(process_events, NoRegistry())
+    received = bot.get('/api/v1/messages', params={'status': 'received'}).json()['items']
+    assert [item['message'] for item in received] == ['Cancelar']
+    assert rt.pg.sql('SELECT count(*) AS total FROM whatsapp.suppressions')[0]['total'] == 0
+    assert bot.post('/api/v1/messages/send', json={**PAYLOAD, 'idempotency_key': 'apos-cancelar'}).status_code == 202
+
+
 def test_connection_events_apply_in_order(bot, rt, work):
     rt.pg.sql("UPDATE whatsapp.instances SET connection_state = 'connecting' WHERE id = %s", (INSTANCE_A,), fetch=False)
     rt.redis.values[f'qr:{INSTANCE_A}'] = 'qr'

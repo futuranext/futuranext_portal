@@ -13,6 +13,8 @@ LID = re.compile(r'[0-9]{5,30}')
 BIDI_MARKS = re.compile(r'[\u200e\u200f\u202a-\u202e\u2066-\u2069]')
 LID_PENDING_SECONDS = 7 * 86400
 
+OPT_OUT_WORDS = frozenset({'SAIR', 'PARAR', 'STOP'})
+
 
 def label_name(value) -> str:
     return ' '.join(BIDI_MARKS.sub('', str(value or '')).split())[:100]
@@ -196,7 +198,8 @@ async def process_event(rt, conn, event):
         phone_hash = rt.digest(f'{tenant}:{data["phone"]}')
         if data.get('lid'):
             await save_alias(conn, tenant, iid, chat_hash(rt, tenant, {'lid': data['lid']}), phone_hash)
-        if data['message'].strip().upper() in ('SAIR', 'PARAR', 'STOP', 'CANCELAR'):
+        # CANCELAR não entra: o cliente usa a palavra para desmarcar atendimento, e o bot confirma antes.
+        if data['message'].strip().upper() in OPT_OUT_WORDS:
             await suppress(rt, conn, tenant, phone_hash, 'Solicitação recebida por WhatsApp')
         created = now()
         await conn.execute('''

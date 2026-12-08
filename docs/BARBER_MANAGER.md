@@ -1,0 +1,271 @@
+# Barber Manager — proposta de arquitetura (para aprovação)
+
+Ferramenta `barbearia`, antes chamada "Chatbot para Barbearias". Este documento responde à seção 26 do briefing "FuturaNext Barber": analisa o que já existe, propõe arquitetura, dados, motor de agenda, fluxos da IA, telas, riscos, esforço, custos, backlog e MVP.
+
+**O desenvolvimento completo só começa depois da aprovação deste documento.** Até agora foram entregues apenas a troca de nome e o fluxo de conversação editável (seção 13). Decisões do responsável em 08/12/2026 na seção 14.
+
+Data: 08/12/2026. Base: `main` em `f58b943` + migração `0017_barber_manager`.
+
+---
+
+## 1. O que já existe no repositório
+
+| Área | Estado atual | Aproveitamento |
+| --- | --- | --- |
+| Multiempresa e RLS | `organizations`, vínculos, `can_use_tool()`, contexto `fn.tenant_id` por transação, auditoria | Integral. Toda tabela nova segue o mesmo padrão |
+| Perfis | `super_admin`, `suporte`, `cliente_admin`, `cliente_usuario` | Proprietário = `cliente_admin`. Faltam **recepcionista** e **barbeiro** |
+| Agenda (`0005`, `0007`) | Profissionais, serviços (duração e preço), produtos simples, expediente semanal, agendamentos e bloqueios com **restrição de exclusão GiST** (sem sobreposição), idempotência por `request_id`, preço copiado no agendamento, métricas básicas | Base do motor. Evolui para vários serviços por atendimento, reservas temporárias, folgas e feriados |
+| Configuração de conversa | `agenda_conversation` (saudação, confirmação, FAQ, antecedência, horizonte) | As regras de prazo continuam; os textos passam para o fluxo (`tool_flows`) |
+| WhatsApp | Serviço `whatsapp/` (Evolution), webhook assinado, chaves `wp_`, etiquetas, PDF, opt-out, limites de envio | Canal do bot. A camada de provedor já isola a Evolution |
+| Bot com IA (Equinos) | `cotacao/`: webhook → fila `inbound_events` → worker com OpenAI, estado em `bot_sessions`, modo humano | **Modelo de referência** para o worker do Barber Manager |
+| Cobrança | Asaas (cliente, faturas, assinatura, checkout) | Base para sinal/pré-pagamento no futuro (fase 8) |
+| Frontend | Portal em JS modular + esbuild. Cotação em React + Tailwind compilado pelo mesmo build | O Barber Manager segue o padrão da cotação (seção 2.2) |
+
+A agenda é compartilhada com a ferramenta `clinica` (Estetica Paraiso). As mudanças do motor precisam manter a clínica funcionando (decisão D4).
+
+## 2. Arquitetura proposta
+
+### 2.1 Visão geral
+
+```
+WhatsApp ──► whatsapp/ (Evolution) ──webhook assinado──► API /barber/webhooks/whatsapp
+                                                         │ grava evento (idempotente)
+                                                         ▼
+                                           futuranext.barber_inbound_events (fila)
+                                                         │ FOR UPDATE SKIP LOCKED
+                                                         ▼
+                                           bot dentro da API (tarefa em segundo plano)
+                                             ├─ lê o fluxo (tool_flows) e as regras
+                                             ├─ IA (OpenAI via camada de provedor) com function calling
+                                             ├─ ferramentas = funções do backend (motor de agenda, catálogo, CRM)
+                                             └─ responde pela API /whatsapp (chave wp_)
+
+Portal (Pages) ──Bearer──► API FastAPI ──► PostgreSQL (Supabase, RLS) ◄── worker (papel próprio, RLS)
+```
+
+- **Monólito modular:** um módulo `backend/app/modules/barber/` (rotas, motor de agenda, catálogo, CRM, financeiro, ferramentas da IA).
+- **Bot em Python dentro da própria aplicação (D2/D8):** o consumidor da fila roda como tarefa assíncrona iniciada no `lifespan` da API FastAPI, ligada por `FN_BARBER_BOT_ENABLED`. Não há contêiner nem computador externo. A fila no PostgreSQL com `FOR UPDATE SKIP LOCKED` permite, se o volume crescer, separar o mesmo código num segundo processo sem mudar nada além da variável. Chamadas à IA usam `httpx` assíncrono com tempo limite, para não travar as requisições do portal.
+- **Fila persistente no PostgreSQL**, como na cotação: sem Redis novo. Retentativas com `attempts` e `next_attempt_at`, deduplicação pelo id da mensagem do WhatsApp.
+- **Tarefas agendadas** (lembretes, expiração de reservas, campanhas) na tabela `barber_jobs`, consumida pelo mesmo worker.
+- **IA atrás de uma interface** (`LLMProvider`: `complete(messages, tools)`). Começa com OpenAI. A troca de provedor fica restrita à camada.
+- **Fuso por empresa:** coluna `timezone` nas configurações. Hoje o código fixa `America/Sao_Paulo`.
+
+### 2.2 Desvios do briefing (para aprovação)
+
+| Briefing | Proposta | Motivo |
+| --- | --- | --- |
+| Next.js | React + TypeScript + Tailwind compilados pelo esbuild existente, em `frontend/apps/barber/`, servidos pelo Pages em `/portal/barber` | O Pages hospeda arquivos estáticos. Next.js com servidor exigiria outro runtime. A cotação já usa esse padrão |
+| Ambientes dev/hml/prod | Dev local (Supabase CLI) e produção já existem. Homologação: projeto Supabase separado + branch `hml` no Pages + Compose com outra porta no Droplet | Baixo custo. Confirmar se cabe na RAM (seção 8) |
+| Fila dedicada | Fila em PostgreSQL | Mesmo padrão da cotação, sem componente novo |
+| API oficial da Meta | Camada de canal já isola a Evolution. Adaptador Meta Cloud API na fase 8 | O número atual roda na Evolution |
+
+## 3. Modelagem de dados
+
+Todas as tabelas: `tenant_id` + RLS por `can_use_tool(tenant_id, 'barbearia', write)` ou pela permissão granular (seção 4), FKs compostas `(tenant_id, id)` para impedir referências cruzadas entre empresas, gatilho de auditoria e `created_at`/`updated_at`. Dinheiro em `integer` (centavos), duração em `integer` (minutos), instantes em `timestamptz`, horas civis em `time`, datas em `date`. Exclusão lógica por `active` + `archived_at` quando houver histórico.
+
+| Entidade do briefing | Tabela proposta | Origem |
+| --- | --- | --- |
+| tenants | `organizations` | existe |
+| units | `barber_units` | nova |
+| users, user_roles | `profiles`, `organization_memberships` + papéis `recepcionista`, `barbeiro` | existe + novos papéis |
+| barbers | `agenda_professionals` + colunas (nome de exibição, foto, contato, unidade, comissão, cor, `user_id` opcional, aceita novos) | evolui |
+| barber_working_hours | `agenda_hours` + `unit_id`; intervalos em `barber_breaks` | evolui |
+| barber_time_off | `barber_time_off` (folga, férias, ausência, `tstzrange`) | nova |
+| barber_services | `barber_services` (habilitação, preço e duração próprios) | nova |
+| services, service_categories | `agenda_services` + categoria, descrição, foto, promoção, preparo, ordem, WhatsApp, IA; `barber_service_categories` | evolui |
+| service_combinations | `barber_combos` + `barber_combo_items` | nova |
+| service_recommendations | `barber_recommendation_rules` (serviço→serviço/produto, prioridade) | nova |
+| products, product_categories | `agenda_offerings` + SKU, código de barras, custo, estoque, mínimo, marca, fornecedor; `barber_product_categories`, `barber_suppliers` | evolui |
+| inventory_movements | `barber_inventory_movements` (entrada, saída, ajuste, venda) | nova |
+| customers, preferences, consents | `barber_customers` (telefone em E.164 + hash para busca), `barber_customer_preferences`, `barber_customer_consents` | nova |
+| appointments, appointment_services | `agenda_slots` vira cabeçalho do atendimento; `barber_appointment_items` guarda serviço, barbeiro, preço e duração **contratados** | evolui |
+| appointment_status_history | `barber_appointment_events` | nova |
+| appointment_holds | status `hold` em `agenda_slots` com `expires_at` (a mesma restrição de exclusão protege reservas temporárias) | evolui |
+| calendar_blocks | `agenda_slots` com `kind = 'block'` | existe |
+| holidays | `barber_holidays` (por empresa/unidade) | nova |
+| waiting_list | `barber_waiting_list` | nova |
+| sales, sale_items, payments | `barber_sales`, `barber_sale_items`, `barber_payments` (Pix, dinheiro, cartão; `provider_ref` para Asaas) | nova |
+| commissions, expenses | `barber_commissions` (calculada no fechamento), `barber_expenses` | nova |
+| conversations, messages | `barber_conversations` (modo IA/humano, classificação), `barber_messages` (texto, papel, tokens) | nova (padrão da cotação) |
+| ai_recommendations, ai_usage | `barber_offers` (oferta, motivo, valor, aceita/recusada/realizada), `barber_ai_usage` | nova |
+| whatsapp_connections | `whatsapp.instances` (serviço existente) | existe |
+| notification_jobs | `barber_jobs` | nova |
+| audit_logs | `audit_logs` | existe |
+| subscriptions | `tenant_products`, assinaturas Asaas (`0014`) | existe |
+| tenant_settings | `agenda_conversation` (regras de agenda) + `tool_flows` (fluxo e IA) + `barber_settings` (fuso, intervalo de oferta, preparo, tolerância) | existe + nova |
+
+**Evolução de `agenda_slots`:** hoje cada agendamento tem um serviço. A migração cria `barber_appointment_items`, copia o serviço atual de cada slot para um item e mantém `service_id`/`service_price_cents` legíveis até a clínica migrar. Os preços e durações dos agendamentos existentes ficam preservados.
+
+## 4. Perfis e permissões
+
+| Papel | Mapeamento | Permissões novas (exemplos) |
+| --- | --- | --- |
+| Super administrador | `super_admin` | Já administra empresas, planos e licenças; ganha painel de uso de IA e saúde do WhatsApp |
+| Proprietário | `cliente_admin` | `barber.*` |
+| Recepcionista | novo `recepcionista` | `barber.agenda.write`, `barber.customers.write`, `barber.conversations.handle`, `barber.sales.write` |
+| Barbeiro | novo `barbeiro`, vinculado a um `agenda_professionals.user_id` | `barber.agenda.own`, `barber.blocks.own`, `barber.customers.read_limited`, `barber.commissions.own` |
+
+`can_use_tool(..., write)` exige hoje `cliente_admin`. A proposta adiciona `futuranext.can_barber(org, permission)` e políticas RLS por permissão. Para o barbeiro, a política filtra pelo próprio `professional_id`.
+
+## 5. Barbeiros, serviços e agendas
+
+```
+barber_units 1─N agenda_professionals (barbeiro) 1─N agenda_hours / barber_breaks / barber_time_off
+agenda_professionals N─N agenda_services  via barber_services (habilitado, preço?, duração?)
+barber_combos N─N agenda_services via barber_combo_items
+agenda_slots (atendimento) 1─N barber_appointment_items ─► serviço + barbeiro + preço/duração contratados
+```
+
+- **Preço e duração efetivos** = `barber_services` do barbeiro, senão o padrão do serviço. Promoção vale se `now()` estiver no período.
+- **Combo:** usa o preço do combo. A duração é a própria ou a soma dos itens. Um serviço que já está no combo não é cobrado de novo.
+- Desativar serviço ou barbeiro impede novas reservas e ofertas. O histórico e os agendamentos futuros continuam, e os futuros entram num aviso no painel ("reagendar ou cancelar").
+
+## 6. Cálculo e bloqueio de horários
+
+**Duração total** = Σ duração efetiva dos itens (por barbeiro) + preparo de cada serviço + higienização configurada. Produtos não somam tempo, salvo atividade configurada.
+
+**Geração de horários** (função pura no backend, também usada pelo portal):
+
+1. Janela pedida ∩ [agora + antecedência mínima, agora + horizonte].
+2. Para cada barbeiro ativo e habilitado em **todos** os serviços: expediente do dia da semana − intervalos − folgas/férias/ausências − feriados − bloqueios − atendimentos e reservas ativas.
+3. Candidatos a cada `intervalo de oferta` (5/10/15 min), alinhados ao início do expediente. Aceito só se `[início, início + duração)` couber **inteiro** num trecho livre.
+4. Ordena por preferência (barbeiro preferido, mais cedo, menos ociosidade) e devolve até N opções.
+
+**Concorrência:** a restrição `EXCLUDE USING gist (tenant, slug, profissional, tstzrange)` em `agenda_slots` continua sendo a garantia final. Ela passa a valer para os status `hold`, `scheduled`, `confirmed`, `arrived` e `in_service`. Toda gravação: `SELECT … FOR NO KEY UPDATE` no barbeiro → expira reservas vencidas dele → revalida expediente/folga → `INSERT`. Duas tentativas simultâneas no mesmo horário: uma grava e a outra recebe 409 com novas opções.
+
+**Reserva temporária:** linha `hold` com `expires_at = now() + N min` (N do fluxo). A confirmação transforma a `hold` em `scheduled` na mesma linha, depois de revalidar. O worker expira as reservas vencidas a cada minuto, e a gravação também expira as do barbeiro antes de inserir. Assim um horário nunca fica preso se o worker parar.
+
+**Idempotência:** `request_id` = id da mensagem do WhatsApp + ação. Uma mensagem reprocessada devolve o mesmo resultado, nunca um segundo agendamento.
+
+**Inclusão de adicional:** recalcula a duração. Se o novo fim ainda couber, estende a `hold` (UPDATE na mesma linha, protegido pela exclusão). Se não couber, oferece outros horários ou mantém o pedido original.
+
+## 7. Fluxos da IA
+
+O fluxo fica em `futuranext.tool_flows` (seção 13) e é editável no portal. A cada mensagem, o worker:
+
+1. Carrega o fluxo, as regras e o estado da conversa (`barber_conversations`).
+2. Monta o prompt de sistema com tom, personalidade, objetivo da etapa atual, regras de segurança **fixas no código** e a lista de ferramentas permitidas **na etapa**. Não entram preços, nomes nem horários.
+3. A IA responde ou chama ferramentas. O backend valida argumentos (Pydantic), autorização e regras, executa e devolve o resultado.
+4. Operações de agenda exigem uma confirmação registrada: o backend só executa `confirmar_agendamento`, `reagendar_atendimento` ou `cancelar_agendamento` se a última mensagem do cliente for classificada como "sim" para o resumo que ele recebeu (`pending_confirmation` no estado).
+5. A mensagem de sucesso só é enviada depois do retorno do backend.
+6. Modo humano pausa a IA. "Devolver à IA" reativa.
+7. Se a IA falhar ou passar do tempo limite, o bot envia `mensagens.ia_indisponivel` e transfere a conversa.
+
+**Proteção contra prompt injection:** a IA não tem SQL nem acesso a IDs de outra empresa. O tenant vem da instância do WhatsApp e nunca do texto. As ferramentas recebem nomes e datas, e o backend resolve os IDs no escopo da empresa. As saídas das ferramentas vão como dados (JSON). Textos do fluxo não substituem as regras fixas.
+
+**Áudio:** transcrição (Whisper ou equivalente) antes da interpretação, com limite de duração e custo registrado em `barber_ai_usage`.
+
+## 8. Telas
+
+Aplicativo `/portal/barber` com menu lateral recolhível, tema claro/escuro e paleta preto/cinza/branco/dourado:
+
+1. Dashboard
+2. Agenda (dia/semana/mês, por barbeiro e consolidada, arrastar para remarcar, encaixe, lista de espera)
+3. Atendimentos (central de conversas, assumir/devolver, notas, classificação)
+4. Clientes (CRM, histórico, segmentos)
+5. Cadastros: barbeiros, serviços, categorias, combos, produtos, categorias de produtos, fornecedores, unidades
+6. Estoque
+7. Financeiro (caixa, pagamentos, despesas, fechamentos)
+8. Comissões
+9. Campanhas
+10. Inteligência artificial (**fluxo de conversação**, FAQ, base de conhecimento, uso e custo)
+11. Relatórios (Excel/PDF)
+12. Configurações (agenda, unidades, feriados, WhatsApp)
+
+Todas as listas com busca, filtros, ordenação, paginação no servidor e estados de carregamento, vazio e erro.
+
+## 9. Riscos técnicos
+
+| Risco | Impacto | Mitigação |
+| --- | --- | --- |
+| **Opt-out "CANCELAR"** (resolvido em D5) | Cliente que digitava "cancelar" para desmarcar ficava bloqueado | CANCELAR saiu do opt-out (SAIR, PARAR e STOP continuam). O bot pergunta "Deseja cancelar o atendimento com o barbeiro X em DATA às HORA?" e só cancela depois do sim |
+| Número compartilhado entre empresas | Dois bots no mesmo número | Descartado pelo responsável (D6): cada empresa terá o próprio número |
+| Evolution (API não oficial) | Bloqueio do número pelo WhatsApp em volume alto | Limites de envio já existem; adaptador Meta Cloud API na fase 8 |
+| RAM do Droplet (2 GB) | Homologação no mesmo host pode esgotar a memória | Bot dentro do processo da API (sem memória extra relevante); medir antes de criar homologação no mesmo host |
+| Bot e portal no mesmo processo | Pico de mensagens deixa o portal lento | Concorrência limitada no consumidor, chamadas assíncronas com tempo limite; separar em processo próprio se necessário |
+| Custo de IA por conversa longa | Margem do plano | Modelo pequeno por padrão, histórico resumido, limite de tokens por conversa, painel de custo |
+| Alucinação de preço/horário | Promessa errada ao cliente | Preço/horário só aparecem a partir do resultado de ferramenta. Teste automatizado que compara a resposta com os cadastros |
+| Migração da agenda compartilhada com a clínica | Regressão na Estetica Paraiso | Evolução compatível (colunas novas, `service_id` mantido) e testes das duas ferramentas |
+| LGPD | Telefone e histórico são dados pessoais | Consentimentos, exportação/exclusão por cliente, retenção configurável, telefone com hash para busca |
+
+## 10. Esforço estimado (1 desenvolvedor experiente + IA)
+
+| Fase | Conteúdo | Estimativa |
+| --- | --- | --- |
+| 1 Fundação | Papéis novos, permissões granulares, módulo `barber`, app React, fuso por empresa | 5–7 dias |
+| 2 Cadastros | Barbeiros, serviços, categorias, combos, produtos, fornecedores, clientes, unidades | 8–10 dias |
+| 3 Motor de agenda | Itens por atendimento, duração por barbeiro, reservas, folgas, feriados, lista de espera, telas de agenda | 10–12 dias |
+| 4 WhatsApp + IA | Webhook, fila, worker, ferramentas, estado, central de atendimento, áudio | 10–12 dias |
+| 5 Inteligência comercial | Regras, ofertas, registro de conversão | 5–6 dias |
+| 6 Gestão | Dashboard, financeiro, estoque, comissões, relatórios, assistente gerencial | 12–15 dias |
+| 7 Fidelização | Lembretes, aniversário, inativos, campanhas, cupons, fidelidade | 6–8 dias |
+| 8 SaaS | Planos/limites, sinal via Asaas, adaptador Meta | 6–8 dias |
+
+Total aproximado: **62–78 dias úteis**. O MVP (seção 12) cobre cerca de 30–35 dias.
+
+## 11. Custos operacionais (ordem de grandeza, confirmar as tabelas vigentes)
+
+| Item | Estimativa | Observação |
+| --- | --- | --- |
+| Droplet | já pago (2 GB) | O worker cabe no plano atual |
+| Supabase | plano atual | Dados de barbearia são pequenos (milhares de linhas/mês por cliente) |
+| IA (texto) | ~10–30 mil tokens por agendamento completo | Com um modelo pequeno, fica em poucos centavos de real por agendamento; o painel mede o valor real |
+| Áudio | por minuto transcrito | Opcional por empresa (`aceitar_audio`) |
+| WhatsApp | Evolution sem custo por mensagem; Meta cobra por conversa | Relevante só se migrar para a API oficial |
+
+## 12. Backlog e MVP
+
+**MVP (proposto):** fases 1–4 enxutas, o suficiente para a Barbearia Stylus agendar pelo WhatsApp com segurança.
+
+1. Papéis recepcionista e barbeiro.
+2. Cadastros: barbeiros (expediente, intervalos, folgas, serviços habilitados, preço/duração próprios), serviços com categoria, combos, produtos com estoque simples, clientes.
+3. Motor de agenda com vários serviços, reservas temporárias, feriados, concorrência e idempotência; agenda diária/semanal por barbeiro.
+4. Bot no WhatsApp com o fluxo editável: agendar, informar valores, remarcar, cancelar, transferir; central de conversas com assumir/devolver.
+5. Uma oferta adicional por atendimento, com registro de aceite.
+6. Dashboard básico: agendamentos, ocupação, faturamento previsto/realizado, conversas e custo de IA.
+7. Testes dos critérios de aceite 1–21, 23–25.
+
+**Depois do MVP:** financeiro completo e comissões, relatórios Excel/PDF, assistente gerencial, campanhas/fidelidade, lista de espera automática, multiunidade completa, adaptador Meta e sinal via Asaas.
+
+## 13. Já entregue: nome e fluxo de conversação editável
+
+- **Nome:** o produto `barbearia` passa a se chamar **Barber Manager** (migração `0017_barber_manager`; o downgrade restaura o nome anterior). O slug continua `barbearia`, então licenças e rotas não mudam.
+- **Fluxo no perfil do cliente:** tabela `futuranext.tool_flows` (uma linha por empresa e ferramenta, JSON validado, versão para evitar sobrescrita concorrente, auditoria).
+  - O fluxo inicial (`backend/alembic/versions/0017_barber_manager.json`) foi gravado no perfil da **Barbearia Stylus** como **modelo** (`is_template`).
+  - Empresa nova com licença do Barber Manager recebe uma **cópia** do modelo no primeiro acesso. Depois disso, cada empresa edita a própria cópia sem afetar o modelo nem as outras.
+  - "Restaurar o fluxo modelo" troca a cópia da empresa pela versão atual do modelo.
+  - Editar o fluxo da Stylus altera o modelo para as **próximas** empresas. As que já têm cópia não mudam.
+- **Onde editar:**
+  - **Administração → Empresas → (empresa) → Fluxo de conversação · Barber Manager** (administrador global; aparece quando a empresa tem licença ativa).
+  - **Ferramentas → Barber Manager → Fluxo de conversação** (administrador do cliente edita; usuário comum só lê).
+  - Há edição por campos (assistente, regras, etapas, intenções, mensagens, FAQ) e edição avançada em JSON para incluir ou remover etapas.
+- **Garantias na validação (backend):** só aceita as 21 ferramentas do briefing e as variáveis listadas (`{{cliente.nome}}`, `{{atendimento.valor}}`…). Etapas que agendam, remarcam, cancelam ou colocam na lista de espera precisam exigir confirmação. `confirmacao_explicita` não pode ser desligada. A etapa `atendimento_humano` é obrigatória. Campos desconhecidos são recusados.
+- **API:** `GET/PUT /api/v1/tenants/{id}/tools/barbearia/flow` e `POST …/flow/reset`; administração em `/api/v1/admin/clients/{id}/flows/barbearia`. O `PUT` recebe `{flow, version}` e devolve 409 se outra pessoa salvou antes.
+- O bot ainda não lê o fluxo, porque o worker é da fase 4. Até lá, o fluxo é a especificação editável do atendimento.
+
+### Estrutura do fluxo
+
+| Bloco | Conteúdo |
+| --- | --- |
+| `assistente` | Nome, tom, personalidade, emojis, boas-vindas |
+| `regras` | Reserva temporária, opções por resposta, limite e intervalo de ofertas, áudio, falhas antes de transferir, horário humano, política de cancelamento |
+| `etapas` | `id`, título, objetivo (instrução à IA), mensagem modelo, ferramentas permitidas, próximas etapas, exige confirmação |
+| `intencoes` | Exemplos de frases → etapa de destino |
+| `transferencia_humana` | Motivos para transferir |
+| `mensagens` | Transferência, fora do horário, sem horário, reserva expirada, recusa, não entendi, IA indisponível |
+| `faq`, `base_conhecimento` | Respostas gerais do estabelecimento |
+
+Etapas do modelo: saudação → entender o pedido → serviços → profissional → horário → reserva temporária → oferta adicional → confirmação → confirmado; além de valores, remarcar, cancelar, produtos, dúvidas, lista de espera e transferência.
+
+## 14. Decisões (08/12/2026)
+
+| # | Pergunta | Decisão |
+| --- | --- | --- |
+| D1 | Frontend | **Aprovado:** React + TypeScript + Tailwind com esbuild, no mesmo esquema do portal de cotações da Equinos |
+| D2 | Onde roda o bot | **Python dentro da própria aplicação** (tarefa assíncrona da API), fila no PostgreSQL |
+| D3 | Papéis `recepcionista` e `barbeiro` no núcleo | Seguir a recomendação (criar no núcleo) — confirmar se houver objeção |
+| D4 | Agenda compartilhada com a clínica | Seguir a recomendação (evoluir de forma compatível) — confirmar se houver objeção |
+| D5 | Palavra CANCELAR | **Feito:** CANCELAR não bloqueia mais o contato (SAIR, PARAR e STOP continuam). O bot pergunta "Deseja cancelar o atendimento com o barbeiro {{atendimento.profissional}} em {{atendimento.data}} às {{atendimento.horario}}?" e só cancela após o sim. Vale para todas as empresas do WhatsApp FuturaNext |
+| D6 | Número compartilhado | Não vai acontecer; cada empresa terá o próprio número |
+| D7 | Escopo do MVP | Seguir a seção 12 — confirmar se houver ajuste |
+| D8 | Bot no Droplet ou no cliente | Na própria aplicação (mesma decisão de D2) |
