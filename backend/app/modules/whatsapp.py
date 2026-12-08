@@ -7,6 +7,7 @@ usuário, confere a licença e o aceite e então chama o serviço com um token e
 import hashlib
 import hmac
 import json
+import re
 import secrets
 import time
 from datetime import datetime, timedelta
@@ -24,7 +25,7 @@ from app.dependencies import CurrentUser, Data, tenant_repository
 from app.repository import Repository
 
 from .access import require_tool
-from .bot_channel import channel_key, seal, unseal
+from .bot_channel import channel_key, contact_key, seal, unseal
 
 router = APIRouter(prefix="/api/v1/tenants/{tenant_id}/tools/whatsapp", tags=["WhatsApp"])
 
@@ -559,6 +560,7 @@ def revoke_key(
 
 webhook_router = APIRouter(include_in_schema=False)
 SIGNATURE_WINDOW = 300
+BOT_PHONE = re.compile(r"[1-9][0-9]{7,14}")
 
 
 @webhook_router.post("/api/v1/integrations/barber/whatsapp/{tenant_id}")
@@ -589,15 +591,19 @@ async def bot_event(tenant_id: UUID, request: Request, database: Data):
             if not hmac.compare_digest(expected.encode(), signature.encode()):
                 raise HTTPException(401, "Assinatura inválida.")
             try:
-                kind = json.loads(body).get("type")
+                event = json.loads(body)
+                kind = event.get("type")
+                phone = (event.get("data") or {}).get("phone")
             except (ValueError, AttributeError):
-                kind = None
+                kind = phone = None
             if not isinstance(kind, str) or not 1 <= len(kind) <= 60:
                 raise HTTPException(422, "Evento inválido.")
+            contact = (contact_key(key, tenant_id, phone)
+                       if isinstance(phone, str) and BOT_PHONE.fullmatch(phone) else None)
             return bool(connection.scalar(
-                text("SELECT futuranext.record_bot_event(:tenant, :tool, :event, :kind, :payload)"),
+                text("SELECT futuranext.record_bot_event(:tenant, :tool, :event, :kind, :payload, :contact)"),
                 {"tenant": tenant_id, "tool": BOT_TOOL, "event": event_id, "kind": kind,
-                 "payload": seal(key, body, tenant_id, BOT_TOOL, "event")},
+                 "payload": seal(key, body, tenant_id, BOT_TOOL, "event"), "contact": contact},
             ))
 
     await run_in_threadpool(store)

@@ -43,6 +43,26 @@ class Database:
             )
             yield connection
 
+    @contextmanager
+    def bot_session(self, tenant_id: UUID, tool_slug: str) -> Iterator[Connection]:
+        """Transação do atendente automático: empresa e ferramenta fixas, sem usuário.
+
+        O banco só aceita esse contexto (futuranext.bot_scope) para empresas ativas, licenciadas e
+        com o canal do bot criado; as políticas bot_* limitam o que ele lê e altera.
+        """
+        with self.engine.begin() as connection:
+            connection.execute(
+                text("""
+                    SELECT set_config('fn.actor_id', '', true),
+                           set_config('fn.tenant_id', :tenant, true),
+                           set_config('fn.aal', '', true),
+                           set_config('fn.bot', :tool, true),
+                           set_config('statement_timeout', '5000', true)
+                """),
+                {"tenant": str(tenant_id), "tool": tool_slug},
+            )
+            yield connection
+
     def ready(self) -> bool:
         try:
             with self.engine.begin() as connection:
@@ -52,7 +72,7 @@ class Database:
                         text("""
                     SELECT current_user = 'fn_app'
                        AND row_security_active('futuranext.organizations')
-                       AND version_num = '0018_barber_whatsapp'
+                       AND version_num = '0019_barber_bot'
                     FROM futuranext_meta.alembic_version
                 """)
                     )

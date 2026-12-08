@@ -39,6 +39,11 @@ class Settings(BaseSettings):
     openai_api_key: SecretStr | None = None
     openai_model: str = Field(default="gpt-4o-mini", pattern=r"^[a-z0-9][a-z0-9.:-]{1,63}$")
     site_chat_daily_limit: int = Field(default=1500, ge=1, le=100000)
+    # Atendente de IA do Barber Manager (WhatsApp). Sem chave, as mensagens ficam na fila.
+    bot_openai_api_key: SecretStr | None = None
+    bot_openai_model: str = Field(default="gpt-4o-mini", pattern=r"^[a-z0-9][a-z0-9.:-]{1,63}$")
+    bot_worker_enabled: bool = True
+    bot_daily_limit: int = Field(default=3000, ge=1, le=100000)
     leads_email: str = Field(default="suporte@futuranext.com.br", pattern=r"^[^@\s,;]+@[^@\s,;]+\.[^@\s,;]+$")
     auth_mode: Literal["jwks", "remote"] = "jwks"
     frontend_url: str = "http://localhost:8088"

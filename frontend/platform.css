@@ -143,3 +143,10 @@ p { overflow-wrap: anywhere; }
 .edit-disclosure legend { font-weight: 600; padding: 0 .3rem; }
 .edit-disclosure .edit-disclosure { margin-left: .6rem; }
 .button.secondary.danger { color: var(--danger); border-color: var(--danger); }
+
+.chat-log { list-style: none; margin: 0; padding: .5rem; display: grid; gap: .5rem; max-height: 28rem; overflow-y: auto; background: var(--paper); border-radius: 10px; }
+.chat-message { max-width: 85%; padding: .5rem .7rem; border-radius: 10px; background: #fff; border: 1px solid var(--border); overflow-wrap: anywhere; }
+.chat-message p { margin: .2rem 0 0; white-space: pre-wrap; }
+.chat-message small { color: var(--muted); }
+.chat-message.bot, .chat-message.equipe { justify-self: end; background: var(--pale-green); }
+.chat-message.equipe { border-color: var(--green-dark); }

@@ -4,6 +4,8 @@ AES-GCM com dados associados que amarram o valor à empresa, à ferramenta e ao 
 copiado para outra empresa ou outro campo não abre.
 """
 
+import hashlib
+import hmac
 import secrets
 from uuid import UUID
 
@@ -36,3 +38,9 @@ def unseal(key: bytes, sealed: bytes, tenant_id: UUID, tool_slug: str, purpose: 
         return AESGCM(key).decrypt(sealed[1:13], sealed[13:], aad(tenant_id, tool_slug, purpose))
     except InvalidTag:
         return None
+
+
+def contact_key(key: bytes, tenant_id: UUID, phone: str) -> str:
+    """Identificador estável do cliente na fila, sem guardar o telefone em claro."""
+    message = b"futuranext:bot-contact:v1:" + tenant_id.bytes + phone.encode("ascii")
+    return hmac.new(key, message, hashlib.sha256).hexdigest()[:40]

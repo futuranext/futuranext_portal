@@ -352,7 +352,9 @@ export async function renderAgenda(target, {tenant, tool, signal, canEdit}) {
   const content = element('div', {class: 'stack'});
   const feedback = statusMessage();
   const tabs = [['agenda', 'Agenda'], ['catalog', 'Cadastros'], ['conversation', 'Configuração de conversa']];
-  if (tool.slug === 'barbearia') tabs.push(['whatsapp', 'WhatsApp'], ['flow', 'Fluxo de conversação']);
+  if (tool.slug === 'barbearia') {
+    tabs.push(['attendance', 'Atendimentos'], ['whatsapp', 'WhatsApp'], ['flow', 'Fluxo de conversação']);
+  }
   const navigation = element('nav', {class: 'form-actions', 'aria-label': 'Seções da agenda'});
   const controls = new Map(tabs.map(([key, label]) => {
     const tab = button(label, true);
@@ -420,6 +422,16 @@ export async function renderAgenda(target, {tenant, tool, signal, canEdit}) {
         }))
         .catch((error) => {
           if (!scoped.aborted) holder.replaceChildren(notice(error instanceof UserMessage ? error.message : 'Não foi possível carregar o WhatsApp.', true));
+        });
+      return;
+    }
+    if (selected === 'attendance') {
+      const holder = element('div', {class: 'stack'});
+      content.replaceChildren(holder);
+      void import('./attendance.js')
+        .then(({renderAttendance}) => renderAttendance(holder, {tenant, signal: scoped}))
+        .catch((error) => {
+          if (!scoped.aborted) holder.replaceChildren(notice(error instanceof UserMessage ? error.message : 'Não foi possível carregar os atendimentos.', true));
         });
       return;
     }

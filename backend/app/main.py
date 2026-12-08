@@ -20,6 +20,7 @@ from .database import Database
 from .first_access_email import ZohoFirstAccessMailer
 from .modules.agenda import router as agenda_router
 from .modules.asaas import AsaasClient, AsaasConfig
+from .modules.barber_bot.routes import router as barber_attendance_router
 from .modules.billing import router as billing_router
 from .modules.catalog import router as catalog_router
 from .modules.cotacao import CotacaoService
@@ -153,9 +154,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     config.supabase_admin_key.get_secret_value() if config.supabase_admin_key else None,
                     config.auth_mode,
                 )
+            worker = start_barber_bot(config, database)
             try:
                 yield
             finally:
+                if worker:
+                    worker.stop()
                 if database:
                     database.engine.dispose()
 
@@ -243,6 +247,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(whatsapp_router)
     app.include_router(barber_whatsapp_router)
     app.include_router(bot_webhook_router)
+    app.include_router(barber_attendance_router)
     app.include_router(cotacao_router)
     app.include_router(integrations_webhook_router)
     app.include_router(site_chat_router)
@@ -264,6 +269,26 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         raise HTTPException(404, "Página indisponível.")
 
     return app
+
+
+def start_barber_bot(config: Settings, database: Database | None):
+    """Atendente de IA do Barber Manager. Sem chave da IA ou do canal, a fila só acumula."""
+    from .modules.barber_bot.engine import Engine
+    from .modules.barber_bot.engine import Settings as BotSettings
+    from .modules.barber_bot.llm import OpenAIChat
+    from .modules.barber_bot.worker import BotWorker
+    from .modules.bot_channel import channel_key
+
+    key = channel_key(config)
+    if not (config.bot_worker_enabled and config.bot_openai_api_key and database and key
+            and config.whatsapp_service_url):
+        return None
+    http = httpx.Client(timeout=15, follow_redirects=False, trust_env=False)
+    llm = OpenAIChat(http, config.bot_openai_api_key.get_secret_value(), config.bot_openai_model)
+    engine = Engine(database, llm, http, BotSettings(key, config.whatsapp_service_url, config.bot_daily_limit))
+    worker = BotWorker(engine)
+    worker.start()
+    return worker
 
 
 def is_portal_asset(page: str) -> bool:

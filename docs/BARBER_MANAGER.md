@@ -269,7 +269,42 @@ Etapas do modelo: saudação → entender o pedido → serviços → profissiona
 - **Recebimento:** o webhook confere a assinatura HMAC (janela de 5 minutos) e grava o evento cifrado em `futuranext.bot_inbound_events`, uma única vez por evento. O bot da fase 4 consome essa fila.
 - **Modelo:** a cópia do fluxo da Stylus para outra empresa sai sem perguntas frequentes, base de conhecimento e observações, que são dados da Stylus. "Restaurar o fluxo modelo" também preserva esses três campos da empresa.
 - **Exclusão:** serviços e produtos têm o botão **Excluir** em Cadastros. Um serviço que já aparece em agendamentos não pode ser excluído; o portal orienta a desativá-lo, para manter o histórico.
-- **Pendência:** a chave `wp_` vale 365 dias. A renovação automática entra com o bot (fase 4).
+- **Pendência:** a chave `wp_` vale 365 dias. A renovação automática ainda não existe; reconectar o número pela aba WhatsApp gera uma nova.
+
+## 13.2 Atendente de IA pelo WhatsApp (0019)
+
+O bot roda **dentro da API** (decisões D2/D8), numa thread em segundo plano iniciada com a aplicação. Ele só liga com `FN_BOT_OPENAI_API_KEY` (a mesma chave OpenAI do bot da Equinos), `FN_FISCAL_MASTER_KEY` e `FN_WHATSAPP_SERVICE_URL`. Sem a chave, as mensagens continuam sendo guardadas e aparecem na tela Atendimentos, sem resposta automática.
+
+**Caminho de uma mensagem**
+
+1. O webhook grava o evento cifrado na fila com um identificador do cliente (HMAC do telefone, coluna `contact`).
+2. A cada 2 s o worker pede `futuranext.bot_pending_work()` e processa até 4 clientes em paralelo. Um mesmo cliente nunca é processado por duas threads (lease de 5 min no banco), então as mensagens dele são respondidas em ordem; mensagens seguidas viram um único turno.
+3. O motor (`backend/app/modules/barber_bot/engine.py`) grava a mensagem em `bot_messages` e confere se deve responder: conversa com a equipe, assistente pausado, SAIR/PARAR/STOP, mensagem com mais de 2 h, mais de 15 mensagens em 10 min ou limite diário (`FN_BOT_DAILY_LIMIT`).
+4. Monta as instruções a partir do **fluxo da empresa** (assistente, regras, etapas e modelos de mensagem, intenções, gatilhos de transferência, mensagens padrão, FAQ e base de conhecimento), dos cadastros (serviços com preço e duração, barbeiros e expediente, produtos) e do calendário dos próximos dias. Usa as últimas 20 mensagens.
+5. Conversa com a IA (OpenAI, `FN_BOT_OPENAI_MODEL`, padrão `gpt-4o-mini`) com até 6 rodadas de ferramentas e responde pelo WhatsApp da empresa com a chave `wp_` automática. O envio é idempotente por evento.
+
+**Ferramentas da IA** (`tools.py`). A IA nunca escreve no banco direto:
+
+| Ferramenta | O que faz |
+| --- | --- |
+| `consultar_servicos`, `consultar_barbeiros`, `consultar_produtos` | Cadastros ativos, com códigos curtos (S1, B1, P1) |
+| `consultar_disponibilidade` | Horários livres de 15 em 15 min para um ou mais serviços em sequência, respeitando expediente, horários ocupados e bloqueios, antecedência mínima e horizonte. Sem vaga na data, devolve as próximas datas com vaga |
+| `salvar_nome_cliente` | Nome usado no agendamento ("Nome · WhatsApp" na agenda) |
+| `preparar_agendamento` / `preparar_remarcacao` / `preparar_cancelamento` | Validam e guardam a ação **pendente** no contato. O cancelamento devolve a pergunta da etapa `cancelar` do fluxo (D5) |
+| `confirmar_acao` | Executa a ação pendente **somente numa mensagem posterior do cliente** e dentro do tempo de reserva. Erros de conflito (horário ocupado) voltam como orientação para consultar de novo |
+| `descartar_acao` | Desiste da ação pendente |
+| `consultar_agendamentos` | Agendamentos futuros feitos por aquele WhatsApp (`bot_bookings`) |
+| `transferir_atendimento_humano` | Passa a conversa para a equipe; o bot para de responder aquele cliente |
+
+As capacidades seguem o fluxo: sem `confirmar_agendamento` em nenhuma etapa, o bot não agenda; sem `cancelar_agendamento`, não cancela; sem `reagendar_atendimento`, não remarca; sem `consultar_produtos_ativos`/`recomendar_produtos`, não fala de produtos.
+
+**Falhas:** IA indisponível → até 3 tentativas com espera; depois envia `mensagens.ia_indisponivel` e passa a conversa para a equipe. WhatsApp desconectado ou fora do ar → nova tentativa (até 5). Opt-out → não envia.
+
+**Segurança no banco (`0019`).** O worker abre transações com `fn.tenant_id` da empresa e `fn.bot = 'barbearia'`, sem usuário. `futuranext.bot_scope()` só aceita esse contexto para empresa ativa, licenciada e com canal do bot. As políticas `bot_*` deixam o bot ler cadastros e agenda, criar atendimentos e cancelá-los/remarcá-los; ele não altera serviços, barbeiros ou expedientes (`WITH CHECK (false)`), e não enxerga outras empresas.
+
+**Tela Atendimentos** (aba do Barber Manager): situação do assistente, botão **Pausar/Ativar** (administrador), lista de conversas (primeiro as que estão com a equipe), histórico, próximos agendamentos do cliente, **Assumir conversa**, **Devolver ao assistente** e resposta pelo WhatsApp. Responder pela tela assume a conversa. Atualiza sozinha a cada 15 s.
+
+**Fora deste MVP:** lista de espera, lembretes antes do horário, transcrição de áudio, ofertas com estoque, renovação automática da chave `wp_` e o painel React (D1).
 
 ## 14. Decisões (08/12/2026)
 
