@@ -32,6 +32,8 @@ class Settings(BaseSettings):
     whatsapp_service_url: str | None = None
     whatsapp_service_token: SecretStr | None = None
     whatsapp_public_api_url: str | None = None
+    # Endereço HTTPS público da própria API, usado no webhook criado automaticamente para o bot.
+    public_api_url: str | None = None
     cotacao_service_url: str | None = None
     cotacao_service_token: SecretStr | None = None
     openai_api_key: SecretStr | None = None
@@ -59,6 +61,8 @@ class Settings(BaseSettings):
             self.whatsapp_public_api_url = self._validate_url(
                 self.whatsapp_public_api_url, hosted, allow_path=True,
             )
+        if self.public_api_url:
+            self.public_api_url = self._validate_url(self.public_api_url, hosted)
         if bool(self.whatsapp_service_url) != bool(self.whatsapp_service_token):
             raise ValueError("Configure o endereço e o token do serviço WhatsApp em conjunto.")
         if self.whatsapp_service_token and len(self.whatsapp_service_token.get_secret_value()) < 32:

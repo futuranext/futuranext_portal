@@ -58,6 +58,14 @@ class AgendaRepository(Repository):
             id=item_id,
         )
 
+    def delete_catalog(self, kind: Literal["service", "offering"], item_id: UUID) -> bool:
+        table, _ = CATALOG_COLUMNS[kind]
+        return self._one(
+            f"DELETE FROM futuranext.{table} WHERE {CURRENT_TENANT} AND id = :id RETURNING id",
+            **self.scope,
+            id=item_id,
+        ) is not None
+
     def lock_professional(self, professional: UUID) -> Record | None:
         return self._one(
             f"SELECT id, active FROM futuranext.agenda_professionals "

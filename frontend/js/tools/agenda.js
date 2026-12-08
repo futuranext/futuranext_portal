@@ -246,6 +246,24 @@ function offeringForm(item, save) {
   ));
 }
 
+// Exclusão definitiva. Item com histórico (serviço já agendado) é recusado: o portal orienta a desativar.
+function deleteControl(kind, item, save) {
+  const labels = {
+    services: ['Excluir serviço', 'Serviço excluído.', 'Este serviço já foi usado em agendamentos e não pode ser excluído. Desmarque "Serviço ativo" para deixar de oferecê-lo e manter o histórico.'],
+    offerings: ['Excluir produto', 'Produto excluído.', 'Não foi possível excluir o produto. Desative-o para deixar de oferecê-lo.'],
+  };
+  const [text, done, conflict] = labels[kind];
+  const control = button(text, true);
+  control.classList.add('danger');
+  const feedback = statusMessage();
+  control.addEventListener('click', runAction(control, feedback, async () => {
+    if (!window.confirm(`Excluir "${item.name}" definitivamente? Esta ação não pode ser desfeita.`)) return null;
+    await save(`/${kind}/${resource(item.id)}`, {method: 'DELETE'}, done, conflict);
+    return null;
+  }));
+  return element('div', {class: 'stack compact'}, element('div', {class: 'form-actions'}, control), feedback);
+}
+
 function hoursForm(item, professionals, save) {
   const fields = [element('div', {class: 'form-grid'},
     item ? null : optionsField('Profissional', 'professional_id', pairs(professionals)),
@@ -273,11 +291,11 @@ function catalogView(model, canEdit, save) {
   });
   const serviceRows = model.services.map((item) => {
     const label = `${item.name} · ${item.duration_minutes} min · ${currency.format(item.price_cents / 100)} · ${state(item.active)}`;
-    return canEdit ? disclosure(label, serviceForm(item, save)) : muted(label);
+    return canEdit ? disclosure(label, serviceForm(item, save), deleteControl('services', item, save)) : muted(label);
   });
   const productRows = (model.offerings ?? []).map((item) => {
     const label = `${item.name} · ${currency.format(item.price_cents / 100)} · ${state(item.active)}`;
-    if (canEdit) return disclosure(label, offeringForm(item, save));
+    if (canEdit) return disclosure(label, offeringForm(item, save), deleteControl('offerings', item, save));
     return element('div', {class: 'record'}, element('strong', {}, label), item.description && muted(item.description));
   });
   const hourRows = model.hours.map((item) => {
@@ -328,12 +346,13 @@ export async function renderAgenda(target, {tenant, tool, signal, canEdit}) {
   let model = await api(base, {signal});
   if (signal?.aborted) return;
 
-  let selected = 'agenda';
+  // O link de aceite do WhatsApp (#aceite=...) abre direto a aba de conexão.
+  let selected = tool.slug === 'barbearia' && location.hash.startsWith('#aceite=') ? 'whatsapp' : 'agenda';
   let revision = 0;
   const content = element('div', {class: 'stack'});
   const feedback = statusMessage();
   const tabs = [['agenda', 'Agenda'], ['catalog', 'Cadastros'], ['conversation', 'Configuração de conversa']];
-  if (tool.slug === 'barbearia') tabs.push(['flow', 'Fluxo de conversação']);
+  if (tool.slug === 'barbearia') tabs.push(['whatsapp', 'WhatsApp'], ['flow', 'Fluxo de conversação']);
   const navigation = element('nav', {class: 'form-actions', 'aria-label': 'Seções da agenda'});
   const controls = new Map(tabs.map(([key, label]) => {
     const tab = button(label, true);
@@ -364,7 +383,7 @@ export async function renderAgenda(target, {tenant, tool, signal, canEdit}) {
       throw error;
     }
     if (signal?.aborted) return;
-    const day = result.starts_at && localInput(result.starts_at).slice(0, 10);
+    const day = result?.starts_at && localInput(result.starts_at).slice(0, 10);
     const outside = day && (day < model.range_start || day >= model.range_end);
     feedback.className = 'status-message success';
     feedback.textContent = message;
@@ -377,19 +396,40 @@ export async function renderAgenda(target, {tenant, tool, signal, canEdit}) {
     }
   }
 
+  // Cada aba carregada sob demanda recebe um sinal próprio, cancelado ao trocar de aba.
+  let tabController;
+  function tabSignal() {
+    tabController?.abort();
+    tabController = new AbortController();
+    return signal ? AbortSignal.any([signal, tabController.signal]) : tabController.signal;
+  }
+
   function draw() {
+    const scoped = tabSignal();
     for (const [key, control] of controls) {
       const active = key === selected;
       control.setAttribute('aria-pressed', String(active));
       control.className = active ? 'button' : 'button secondary';
     }
+    if (selected === 'whatsapp') {
+      const holder = element('div', {class: 'stack'});
+      content.replaceChildren(holder);
+      void import('./whatsapp.js')
+        .then(({renderWhatsApp}) => renderWhatsApp(holder, {
+          tenant, signal: scoped, integrated: {path: base.replace(/\/agenda$/, '/whatsapp'), name: tool.name},
+        }))
+        .catch((error) => {
+          if (!scoped.aborted) holder.replaceChildren(notice(error instanceof UserMessage ? error.message : 'Não foi possível carregar o WhatsApp.', true));
+        });
+      return;
+    }
     if (selected === 'flow') {
       const holder = element('div', {class: 'stack'});
       content.replaceChildren(holder);
       void import('../flow-editor.js')
-        .then(({renderFlowEditor}) => renderFlowEditor(holder, {path: base.replace(/\/agenda$/, '/flow'), canEdit, signal}))
+        .then(({renderFlowEditor}) => renderFlowEditor(holder, {path: base.replace(/\/agenda$/, '/flow'), canEdit, signal: scoped}))
         .catch((error) => {
-          if (!signal?.aborted) holder.replaceChildren(notice(error instanceof UserMessage ? error.message : 'Não foi possível carregar o fluxo.', true));
+          if (!scoped.aborted) holder.replaceChildren(notice(error instanceof UserMessage ? error.message : 'Não foi possível carregar o fluxo.', true));
         });
       return;
     }

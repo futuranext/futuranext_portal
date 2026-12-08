@@ -47,8 +47,10 @@ function sample(status) {
   ].join('\n');
 }
 
-export async function renderWhatsApp(target, {tenant, signal}) {
-  const path = `/tenants/${resource(tenant.id)}/tools/whatsapp`;
+// `integrated`: WhatsApp incluso em outra ferramenta (Barber Manager). Sem webhook nem chaves na
+// tela: a integração com o bot é criada pelo servidor quando o número conecta.
+export async function renderWhatsApp(target, {tenant, signal, integrated = null}) {
+  const path = integrated?.path ?? `/tenants/${resource(tenant.id)}/tools/whatsapp`;
   let status;
   let message;
   let qrTimer;
@@ -259,6 +261,21 @@ export async function renderWhatsApp(target, {tenant, signal}) {
         element('pre', {}, element('code', {}, sample(status)))));
   }
 
+  // --- Integração automática ------------------------------------------------------------------
+
+  function integrationPanel() {
+    const current = status.integration;
+    if (!current) return null;
+    const texts = {
+      active: `Ativa desde ${dateTime(current.provisioned_at)}. As mensagens recebidas chegam ao atendimento do ${integrated.name} automaticamente.`,
+      pending: current.message ?? 'A integração será criada quando o número conectar.',
+      unavailable: current.message ?? 'Integração indisponível no momento.',
+    };
+    return panel('3. Integração com o atendimento',
+      current.status === 'active' ? notice(texts.active) : muted(texts[current.status]),
+      muted('Não é preciso cadastrar webhook nem chaves: a FuturaNext cria e guarda essas credenciais com segurança.'));
+  }
+
   // --- Montagem -------------------------------------------------------------------------------
 
   function draw(text, secrets = {}) {
@@ -270,7 +287,9 @@ export async function renderWhatsApp(target, {tenant, signal}) {
     }
     const sections = [text ? notice(text) : message, consentPanel(), connectionPanel()];
     if (!status.can_manage) sections.splice(1, 1);
-    if (status.can_manage && status.consent.status === 'accepted' && status.instance) {
+    if (integrated) {
+      if (status.instance) sections.push(integrationPanel());
+    } else if (status.can_manage && status.consent.status === 'accepted' && status.instance) {
       sections.push(webhookPanel(secrets.webhook), keysPanel(secrets.key));
     }
     message = null;

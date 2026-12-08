@@ -262,6 +262,8 @@ O painel manual funciona. O chatbot conversacional e sua ligação com o WhatsAp
 
 **Fluxo de conversação (Barber Manager).** `futuranext.tool_flows` guarda por empresa o fluxo do bot (assistente, regras, etapas, intenções, mensagens, FAQ), validado em `backend/app/modules/tool_flow.py`. O fluxo da Barbearia Stylus é o modelo (`is_template`) e empresas novas recebem uma cópia no primeiro acesso. Edição em **Administração → Empresas** e na aba **Fluxo de conversação** da ferramenta. Detalhes e a proposta das próximas fases em [BARBER_MANAGER.md](docs/BARBER_MANAGER.md).
 
+**WhatsApp no Barber Manager (`0018`).** O plano inclui o WhatsApp: a aba **WhatsApp** da ferramenta faz aceite, QR Code e desconexão, sem campos de webhook ou chaves. Quando o número conecta e um `cliente_admin` abre a tela, a API cria sozinha o webhook (`FN_PUBLIC_API_URL/api/v1/integrations/barber/whatsapp/{empresa}`) e uma chave `wp_`, guardados cifrados em `futuranext.bot_channels` (AES-GCM com `FN_FISCAL_MASTER_KEY`). Os eventos assinados chegam cifrados à fila `futuranext.bot_inbound_events`, que o bot (fase 4) vai consumir. Serviços e produtos podem ser excluídos; serviço já agendado é recusado com a orientação de desativar.
+
 ### CCP e PetCamp
 
 Slugs `nfse` e `nfse-consulta`. Base `/api/v1/tenants/{tenant_id}/tools/{tool_slug}/fiscal`.
@@ -402,8 +404,9 @@ Antes de ativar pagamentos reais, configure credenciais e homologue o formato at
 | `0015_whatsapp_labels` | Etiquetas do WhatsApp Business (`labels`, `chat_labels`, `chat_aliases`), PDFs de saída (`message_media`) e coluna `kind` nas mensagens |
 | `0016_cotacao_seguros` | Schema privado `cotacao` (antes MongoDB da Equinos), papel `cotacao_app`, RLS e função de licença |
 | `0017_barber_manager` | Produto `barbearia` renomeado para Barber Manager e `tool_flows` (fluxo de conversação por empresa, modelo na Barbearia Stylus) |
+| `0018_barber_whatsapp` | Licença do Barber Manager inclui o WhatsApp, `bot_channels` e `bot_inbound_events` (canal automático do bot), cópia do modelo sem FAQ/base da Stylus e exclusão de serviços e produtos |
 
-Head atual `0017_barber_manager`. A readiness exige revisão exata, runtime `fn_app` e RLS ativo. Ao criar migração, ajuste `Database.ready()` e os testes dependentes da revisão.
+Head atual `0018_barber_whatsapp`. A readiness exige revisão exata, runtime `fn_app` e RLS ativo. Ao criar migração, ajuste `Database.ready()` e os testes dependentes da revisão.
 
 Migrações publicadas compõem o histórico. Evoluções posteriores recebem revisão nova, aplicada pela imagem que a contém.
 
@@ -431,6 +434,7 @@ Inventário em [.env.example](.env.example). Desenvolvimento usa `.env.local`. S
 | `FN_ZOHO_MAIL_REGION` | `us`, `eu`, `in`, `au`, `jp`, `ca`, `cn`, `ae` ou `sa` |
 | `FN_ZOHO_MAIL_CLIENT_ID`, `FN_ZOHO_MAIL_CLIENT_SECRET`, `FN_ZOHO_MAIL_REFRESH_TOKEN` | OAuth da caixa |
 | `FN_ZOHO_MAIL_ACCOUNT_ID`, `FN_ZOHO_MAIL_SENDER` | Caixa e remetente autorizado |
+| `FN_PUBLIC_API_URL` | Endereço HTTPS público da API, destino do webhook criado automaticamente para o bot do Barber Manager |
 | `FN_COTACAO_SERVICE_URL`, `FN_COTACAO_SERVICE_TOKEN` | Serviço interno da Cotação de Seguros (`http://cotacao-api:8000`) e token igual a `COTACAO_SERVICE_TOKEN` |
 | `FN_API_IMAGE` | Imagem executada pelo Compose |
 | `FN_API_HOSTNAME`, `FN_CADDY_CERT_DIR` | Variáveis do exemplo de proxy conforme instalação |
@@ -595,7 +599,7 @@ migrate current
 migrate heads
 ~~~
 
-Confira revisão atual e head antes de aplicar. No código atual, head `0017_barber_manager` (publicação em [COTACAO_SEGUROS.md](docs/COTACAO_SEGUROS.md); a `0014` está em [LANCAMENTO_COMERCIAL.md](docs/LANCAMENTO_COMERCIAL.md)). A 0013 cria os papéis `wa_api`/`wa_worker` sem login; ative-os com `python -m app.db_admin setup-whatsapp-roles` (variáveis `WA_API_DB_PASSWORD` e `WA_WORKER_DB_PASSWORD`).
+Confira revisão atual e head antes de aplicar. No código atual, head `0018_barber_whatsapp` (publicação em [COTACAO_SEGUROS.md](docs/COTACAO_SEGUROS.md); a `0014` está em [LANCAMENTO_COMERCIAL.md](docs/LANCAMENTO_COMERCIAL.md)). A 0013 cria os papéis `wa_api`/`wa_worker` sem login; ative-os com `python -m app.db_admin setup-whatsapp-roles` (variáveis `WA_API_DB_PASSWORD` e `WA_WORKER_DB_PASSWORD`).
 
 ### Backup antes da migração
 

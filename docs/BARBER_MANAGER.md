@@ -257,6 +257,20 @@ Total aproximado: **62–78 dias úteis**. O MVP (seção 12) cobre cerca de 30�
 
 Etapas do modelo: saudação → entender o pedido → serviços → profissional → horário → reserva temporária → oferta adicional → confirmação → confirmado; além de valores, remarcar, cancelar, produtos, dúvidas, lista de espera e transferência.
 
+## 13.1 WhatsApp incluso e exclusão de cadastros (0018)
+
+- **Plano padrão com WhatsApp:** a licença do Barber Manager libera o WhatsApp no serviço (`whatsapp.tenant_licensed`). Não é preciso licenciar a ferramenta "Conexão WhatsApp".
+- **Aba WhatsApp no Barber Manager:** aceite por e-mail, QR Code, situação e desconexão. Não há campos de webhook nem chaves de API.
+- **Integração automática:** quando o número fica conectado e um administrador do cliente abre a aba, a API:
+  1. cadastra o webhook do bot em `FN_PUBLIC_API_URL/api/v1/integrations/barber/whatsapp/{empresa}`;
+  2. cria uma chave `wp_` ("Barber Manager (automática)");
+  3. guarda os dois cifrados em `futuranext.bot_channels`, presos à empresa e ao campo.
+  Os segredos nunca aparecem na tela nem na resposta da API. Se a criação for repetida, a chave anterior é revogada.
+- **Recebimento:** o webhook confere a assinatura HMAC (janela de 5 minutos) e grava o evento cifrado em `futuranext.bot_inbound_events`, uma única vez por evento. O bot da fase 4 consome essa fila.
+- **Modelo:** a cópia do fluxo da Stylus para outra empresa sai sem perguntas frequentes, base de conhecimento e observações, que são dados da Stylus. "Restaurar o fluxo modelo" também preserva esses três campos da empresa.
+- **Exclusão:** serviços e produtos têm o botão **Excluir** em Cadastros. Um serviço que já aparece em agendamentos não pode ser excluído; o portal orienta a desativá-lo, para manter o histórico.
+- **Pendência:** a chave `wp_` vale 365 dias. A renovação automática entra com o bot (fase 4).
+
 ## 14. Decisões (08/12/2026)
 
 | # | Pergunta | Decisão |

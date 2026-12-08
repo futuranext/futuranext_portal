@@ -7,7 +7,7 @@ from hashlib import sha256
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query, Response
 from sqlalchemy.exc import IntegrityError
 
 from ..dependencies import CurrentUser, Data, tenant_repository
@@ -129,6 +129,41 @@ def update_service(
 ):
     with scoped_agenda(database, identity, tenant_id, tool_slug, write=True) as agenda:
         return found(agenda.save_catalog("service", payload.model_dump(), service_id))
+
+
+IN_USE = (
+    "Este serviço já foi usado em agendamentos e não pode ser excluído. "
+    "Desative-o para deixar de oferecer e manter o histórico."
+)
+
+
+def delete_item(agenda: AgendaRepository, kind, item_id: UUID) -> Response:
+    try:
+        with agenda.connection.begin_nested():
+            deleted = agenda.delete_catalog(kind, item_id)
+    except IntegrityError as error:
+        if getattr(error.orig, "sqlstate", None) == "23503":
+            raise HTTPException(409, IN_USE) from error
+        raise
+    if not deleted:
+        raise HTTPException(404, "Recurso indisponível.")
+    return Response(status_code=204)
+
+
+@router.delete("/services/{service_id}", status_code=204)
+def delete_service(
+    tenant_id: UUID, tool_slug: AgendaSlug, service_id: UUID, identity: CurrentUser, database: Data,
+):
+    with scoped_agenda(database, identity, tenant_id, tool_slug, write=True) as agenda:
+        return delete_item(agenda, "service", service_id)
+
+
+@router.delete("/offerings/{offering_id}", status_code=204)
+def delete_offering(
+    tenant_id: UUID, tool_slug: AgendaSlug, offering_id: UUID, identity: CurrentUser, database: Data,
+):
+    with scoped_agenda(database, identity, tenant_id, tool_slug, write=True) as agenda:
+        return delete_item(agenda, "offering", offering_id)
 
 
 @router.post("/offerings", response_model=Offering, status_code=201)

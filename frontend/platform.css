@@ -142,3 +142,4 @@ p { overflow-wrap: anywhere; }
 .edit-disclosure fieldset { border: 1px solid var(--border); border-radius: 8px; padding: .6rem .8rem; margin: 0; }
 .edit-disclosure legend { font-weight: 600; padding: 0 .3rem; }
 .edit-disclosure .edit-disclosure { margin-left: .6rem; }
+.button.secondary.danger { color: var(--danger); border-color: var(--danger); }
