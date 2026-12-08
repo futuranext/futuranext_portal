@@ -33,7 +33,7 @@ A solicitação atual do usuário define o escopo. Mudanças rotineiras e revers
 | Droplet | 2 GB de RAM, 1 vCPU, disco mantido em 25 GB (permite voltar ao plano menor) e 1 GB de swap. Redimensionado em 07/12/2026: com 1 GB, Evolution, backend e worker do WhatsApp ficaram `unhealthy` por falta de memória |
 | Certificados fiscais | Chave mestra presente. Operação fiscal real depende de executor e homologação |
 | Homologação | Topologia proposta nos documentos. Esta revisão confirmou o ambiente de produção |
-| Barber Manager | Em 08/12/2026: ferramenta `barbearia` renomeada e fluxo de conversação editável por empresa (`0017_barber_manager`, modelo na Barbearia Stylus). **Ainda não publicado.** Proposta completa aguardando aprovação em [BARBER_MANAGER.md](docs/BARBER_MANAGER.md) |
+| Barber Manager | Em 08/12/2026: ferramenta `barbearia` renomeada e fluxo de conversação editável por empresa (`0017_barber_manager`, modelo na Barbearia Stylus). Publicado em 08/12/2026: API `futuranext-api:04aa834`, WhatsApp `futuranext-whatsapp:04aa834` (CANCELAR fora do opt-out), cotação `futuranext-cotacao:04aa834`, backup prévio em `/opt/futuranext/deploy-04aa834.*`. Proposta e decisões em [BARBER_MANAGER.md](docs/BARBER_MANAGER.md) |
 
 Segredos, senhas de usuários, tokens OAuth e certificados permanecem na configuração privada do ambiente.
 
