@@ -41,11 +41,15 @@ const RULE_NUMBERS = [
   ['max_ofertas_por_atendimento', 'Máximo de ofertas por atendimento', 0, 3],
   ['dias_entre_ofertas_repetidas', 'Dias antes de repetir a mesma oferta', 0, 365],
   ['falhas_antes_de_transferir', 'Falhas de entendimento antes de transferir', 1, 5],
+  ['lembrete_minutos_antes', 'Lembrete: minutos antes do horário', 15, 1440],
+  ['resgate_apos_minutos', 'Resgate: minutos sem resposta após o resumo', 10, 720],
 ];
 const RULE_FLAGS = [
   ['oferecer_servicos_adicionais', 'Oferecer serviços adicionais'],
   ['oferecer_produtos', 'Oferecer produtos'],
   ['aceitar_audio', 'Entender mensagens de áudio'],
+  ['lembrete_ativo', 'Enviar lembrete antes do horário (agendamentos feitos pelo WhatsApp)'],
+  ['resgate_ativo', 'Enviar uma mensagem de resgate a quem não confirmou o agendamento'],
 ];
 const RULE_TEXTS = [
   ['horario_atendimento_humano', 'Horário de atendimento humano'],
@@ -60,6 +64,8 @@ const MESSAGES = [
   ['recusa_oferta', 'Cliente recusou a oferta'],
   ['nao_entendi', 'Não entendeu a mensagem'],
   ['ia_indisponivel', 'IA indisponível'],
+  ['lembrete', 'Lembrete antes do horário'],
+  ['resgate', 'Resgate de agendamento não confirmado'],
 ];
 
 const textarea = (name, value, rows = 3, maxlength = 1000) => element('textarea', {name, rows, maxlength}, value ?? '');

@@ -105,7 +105,7 @@ class Bot:
 
 def cleanup(platform: Platform) -> None:
     with platform.owner.begin() as connection:
-        for table in ("bot_bookings", "bot_messages", "bot_contacts", "bot_preferences",
+        for table in ("bot_notifications", "bot_bookings", "bot_messages", "bot_contacts", "bot_preferences",
                       "bot_inbound_events"):
             connection.execute(text(f"DELETE FROM futuranext.{table} WHERE tenant_id = :t"),
                                {"t": platform.tenant_a})
@@ -426,3 +426,91 @@ def test_prompt_carries_calendar_catalog_and_flow(bot: Bot) -> None:
     assert "(hoje)" in prompt and "(amanhã)" in prompt
     assert "S1: AA Corte — 30 min, R$ 45,00" in prompt
     assert "[cancelar] Cancelar" in prompt and "{{" not in prompt.split("REGRAS FIXAS")[0].split("ROTEIRO")[0]
+
+
+def test_reminder_goes_once_before_the_appointment(bot: Bot) -> None:
+    bot.llm.steps = [say("Olá!")]
+    bot.receive("Oi")  # cria o contato
+    with bot.platform.owner.begin() as connection:
+        connection.execute(text("UPDATE futuranext.bot_contacts SET name = 'Ana' WHERE tenant_id = :t"),
+                           {"t": bot.tenant})
+        professional, service = connection.execute(text("""
+            SELECT (SELECT id FROM futuranext.agenda_professionals WHERE tenant_id = :t AND active LIMIT 1),
+                   (SELECT id FROM futuranext.agenda_services WHERE tenant_id = :t AND name = 'AA Corte' AND active)"""),
+            {"t": bot.tenant}).one()
+
+        def booking(minutes_ahead: int, booked_minutes_ago: int) -> UUID:
+            slot = connection.scalar(text("""
+                INSERT INTO futuranext.agenda_slots (tenant_id, tool_slug, professional_id, service_id,
+                    service_price_cents, request_id, request_digest, kind, status, starts_at, ends_at, label)
+                VALUES (:t, 'barbearia', :p, :s, 4500, gen_random_uuid(), repeat('b', 64), 'appointment',
+                    'scheduled', now() + make_interval(mins => :m), now() + make_interval(mins => :m + 30),
+                    'Ana · WhatsApp') RETURNING id"""), {"t": bot.tenant, "p": professional, "s": service,
+                                                         "m": minutes_ahead})
+            booking_id = uuid4()
+            connection.execute(text("""
+                INSERT INTO futuranext.bot_bookings (slot_id, tenant_id, tool_slug, phone, booking_id, position,
+                    created_at) VALUES (:slot, :t, 'barbearia', :phone, :b, 0, now() - make_interval(mins => :ago))
+            """), {"slot": slot, "t": bot.tenant, "phone": PHONE, "b": booking_id, "ago": booked_minutes_ago})
+            return booking_id
+
+        booking(50, 180)    # dentro da próxima hora, marcado há 3 h: lembra
+        booking(15, 5)      # marcado agora há pouco para daqui a 15 min: não lembra
+        booking(180, 600)   # daqui a 3 h: ainda não
+    assert bot.engine.notify(bot.tenant) == {"lembrete": 1, "resgate": 0}
+    reminder = bot.sent[-1]["message"]
+    assert reminder.startswith("Olá, Ana! Passando para lembrar do seu horário hoje às")
+    assert "AA Corte" in reminder and "*" not in reminder
+    assert bot.sent[-1]["idempotency_key"].startswith("lembrete:")
+    assert bot.engine.notify(bot.tenant) == {"lembrete": 0, "resgate": 0}
+    assert messages(bot)[-1] == ("bot", reminder)
+
+
+def test_abandoned_booking_gets_a_single_rescue_and_yes_confirms(bot: Bot) -> None:
+    day = bot.tomorrow
+    bot.llm.steps = [
+        call("salvar_nome_cliente", nome="Caio"),
+        call("preparar_agendamento", servicos=["S1"], barbeiro="B1", data=day, horario="15:00"),
+        say("Confere: corte amanhã às 15:00. Posso confirmar?"),
+    ]
+    bot.receive("Quero cortar amanhã às 15h")
+    # Ainda dentro do prazo: nada a resgatar.
+    assert bot.engine.notify(bot.tenant)["resgate"] == 0
+    with bot.platform.owner.begin() as connection:
+        connection.execute(text("UPDATE futuranext.bot_contacts SET last_inbound_at = now() - interval '40 minutes' "
+                                "WHERE tenant_id = :t"), {"t": bot.tenant})
+    assert bot.engine.notify(bot.tenant) == {"lembrete": 0, "resgate": 1}
+    rescue = bot.sent[-1]["message"]
+    assert rescue.startswith("Olá, Caio! Você estava agendando AA Corte com Pedro")
+    assert "às 15:00" in rescue and "responder sim" in rescue
+    assert bot.engine.notify(bot.tenant)["resgate"] == 0  # apenas uma tentativa
+
+    # O "sim" do cliente confirma direto a ação mantida pendente pelo resgate.
+    bot.llm.steps = [call("confirmar_acao"), say("Agendado!")]
+    bot.receive("sim")
+    assert [row.status for row in slots(bot)] == ["scheduled"]
+    with bot.platform.owner.begin() as connection:
+        status = connection.scalar(text("SELECT status FROM futuranext.bot_notifications WHERE tenant_id = :t"),
+                                   {"t": bot.tenant})
+    assert status == "sent"
+
+
+def test_rescue_is_skipped_when_the_chosen_time_is_too_close(bot: Bot) -> None:
+    bot.llm.steps = [call("salvar_nome_cliente", nome="Rui"), say("Qual horário?")]
+    bot.receive("Oi")
+    with bot.platform.owner.begin() as connection:
+        connection.execute(text("""
+            UPDATE futuranext.bot_contacts SET last_inbound_at = now() - interval '40 minutes',
+                state = jsonb_build_object('pendente', jsonb_build_object('tipo', 'agendar', 'id', 'p-1',
+                    'evento', 1, 'inicio', (now() + interval '10 minutes')::text,
+                    'expira', now()::text, 'resumo', '{}'::jsonb))
+            WHERE tenant_id = :t"""), {"t": bot.tenant})
+    sent = len(bot.sent)
+    assert bot.engine.notify(bot.tenant)["resgate"] == 0
+    assert len(bot.sent) == sent
+    with bot.platform.owner.begin() as connection:
+        row = connection.execute(text("""
+            SELECT (SELECT status FROM futuranext.bot_notifications WHERE tenant_id = :t) AS status,
+                   (SELECT state FROM futuranext.bot_contacts WHERE tenant_id = :t) AS state"""),
+            {"t": bot.tenant}).one()
+    assert row.status == "skipped" and "pendente" not in row.state

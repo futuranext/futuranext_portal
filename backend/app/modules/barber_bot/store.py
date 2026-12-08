@@ -217,3 +217,72 @@ class BotStore(Repository):
 
     def rules(self) -> Conversation:
         return self.agenda.conversation()
+
+    # --- Mensagens automáticas (lembrete e resgate) ---------------------------------------------
+
+    def due_reminders(self, lead_minutes: int) -> list[Record]:
+        """Agendamentos do bot que começam dentro da antecedência do lembrete e ainda sem lembrete.
+
+        Não lembra agendamentos feitos já dentro da janela (o cliente acabou de marcar) nem os que
+        começam em menos de 10 minutos (worker parado, por exemplo).
+        """
+        return self._rows(
+            """SELECT booking.booking_id, booking.phone, contact.name AS customer,
+                min(slot.starts_at) AS starts_at, max(slot.ends_at) AS ends_at,
+                min(professional.name) AS professional,
+                string_agg(service.name, ', ' ORDER BY booking.position) AS services,
+                sum(slot.service_price_cents) AS amount_cents
+            FROM futuranext.bot_bookings booking
+            JOIN futuranext.agenda_slots slot ON slot.id = booking.slot_id
+            JOIN futuranext.agenda_professionals professional ON professional.id = slot.professional_id
+            JOIN futuranext.agenda_services service ON service.id = slot.service_id
+            JOIN futuranext.bot_contacts contact ON contact.tenant_id = booking.tenant_id
+                AND contact.tool_slug = booking.tool_slug AND contact.phone = booking.phone
+            WHERE booking.tenant_id = :tenant AND booking.tool_slug = :tool
+                AND slot.status IN ('scheduled', 'confirmed')
+                AND slot.starts_at BETWEEN now() + interval '10 minutes'
+                    AND now() + make_interval(mins => :lead)
+                AND NOT EXISTS (SELECT FROM futuranext.bot_notifications sent
+                    WHERE sent.tenant_id = booking.tenant_id AND sent.tool_slug = booking.tool_slug
+                        AND sent.kind = 'lembrete' AND sent.ref = booking.booking_id::text)
+            GROUP BY booking.booking_id, booking.phone, contact.name
+            HAVING min(booking.created_at) < min(slot.starts_at) - make_interval(mins => :lead)
+            ORDER BY min(slot.starts_at) LIMIT 50""",
+            **self.scope, lead=lead_minutes,
+        )
+
+    def abandoned(self, after_minutes: int) -> list[Record]:
+        """Clientes com agendamento preparado e não confirmado, em silêncio há `after_minutes`.
+
+        Só conversas com o assistente e com a última mensagem do cliente há menos de 20 horas
+        (dentro da janela de 24 h do WhatsApp). Uma tentativa por agendamento preparado.
+        """
+        return self._rows(
+            """SELECT contact.phone, contact.name, contact.state
+            FROM futuranext.bot_contacts contact
+            WHERE contact.tenant_id = :tenant AND contact.tool_slug = :tool AND contact.mode = 'bot'
+                AND contact.state -> 'pendente' ->> 'tipo' = 'agendar'
+                AND contact.last_inbound_at < now() - make_interval(mins => :after)
+                AND contact.last_inbound_at > now() - interval '20 hours'
+                AND NOT EXISTS (SELECT FROM futuranext.bot_notifications sent
+                    WHERE sent.tenant_id = contact.tenant_id AND sent.tool_slug = contact.tool_slug
+                        AND sent.kind = 'resgate' AND sent.ref = contact.state -> 'pendente' ->> 'id')
+            ORDER BY contact.last_inbound_at LIMIT 50""",
+            **self.scope, after=after_minutes,
+        )
+
+    def claim_notification(self, phone: str, kind: str, ref: str) -> bool:
+        """Registra o envio antes de enviar: se já existe, não envia de novo (no máximo uma vez)."""
+        return bool(self._rows(
+            """INSERT INTO futuranext.bot_notifications (tenant_id, tool_slug, phone, kind, ref)
+            VALUES (:tenant, :tool, :phone, :kind, :ref)
+            ON CONFLICT (tenant_id, tool_slug, kind, ref) DO NOTHING RETURNING id""",
+            **self.scope, phone=phone, kind=kind, ref=ref,
+        ))
+
+    def finish_notification(self, kind: str, ref: str, status: str, detail: str | None = None) -> None:
+        self._rows(
+            f"""UPDATE futuranext.bot_notifications SET status = :status, detail = :detail
+            WHERE {SCOPE} AND kind = :kind AND ref = :ref RETURNING id""",
+            **self.scope, kind=kind, ref=ref, status=status, detail=detail[:120] if detail else None,
+        )

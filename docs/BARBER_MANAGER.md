@@ -306,6 +306,15 @@ As capacidades seguem o fluxo: sem `confirmar_agendamento` em nenhuma etapa, o b
 
 **Fora deste MVP:** lista de espera, lembretes antes do horário, transcrição de áudio, ofertas com estoque, renovação automática da chave `wp_` e o painel React (D1).
 
+## 13.3 Lembrete, resgate e quadro da agenda (0020)
+
+- **Lembrete:** `lembrete_minutos_antes` (padrão 60) antes do horário, o atendente envia `mensagens.lembrete` ao cliente. Vale para agendamentos feitos pelo WhatsApp (só eles têm telefone). Não lembra quem marcou já dentro da janela nem horários a menos de 10 minutos.
+- **Resgate:** quem recebeu o resumo de um agendamento e ficou `resgate_apos_minutos` (padrão 30) sem responder recebe **uma única** mensagem `mensagens.resgate` com o horário escolhido. A ação fica pendente por mais 1 hora: um "sim" confirma direto (revalidando o horário). Sem resgate se a conversa está com a equipe, se a última mensagem do cliente tem mais de 20 h ou se o horário escolhido está a menos de 30 minutos (nesse caso o pedido é descartado).
+- **Uma vez só:** cada envio é registrado em `futuranext.bot_notifications` antes de sair (tipo + agendamento ou tentativa). A rotina roda a cada minuto no worker. "Pausar assistente" também pausa lembretes e resgates.
+- **Configuração:** em **Fluxo de conversação → Regras** (ligar/desligar e minutos) e **Mensagens padrão** (textos com variáveis).
+- **Texto simples:** as respostas saem sem asteriscos (a IA é instruída e o texto é limpo antes do envio). A IA prepara o resumo assim que o cliente escolhe o horário, sem pedir confirmação duas vezes.
+- **Agenda:** quadro do dia com uma coluna por barbeiro (ocupação do dia, cores por situação, fora do expediente hachurado, linha do horário atual), navegação por dia, filtro por barbeiro (vale também para a lista) e botão **Atualizar agenda**. A tela se atualiza sozinha a cada minuto quando nenhum formulário está aberto.
+
 ## 14. Decisões (08/12/2026)
 
 | # | Pergunta | Decisão |

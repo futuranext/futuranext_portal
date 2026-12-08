@@ -2,6 +2,7 @@
 
 import json
 import logging
+import re
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -13,11 +14,12 @@ import httpx
 
 from ...database import Database
 from ..bot_channel import unseal
+from ..tool_flow import DEFAULT_REMINDER, DEFAULT_RESCUE
 from .llm import LLMProvider, LLMUnavailable
 from .prompt import system_prompt
 from .sender import SendFailed, send_text
 from .store import TOOL, BotStore
-from .tools import Toolbox, Turn
+from .tools import Toolbox, Turn, local_day, local_time, money, render
 
 logger = logging.getLogger("uvicorn.error")
 
@@ -38,6 +40,18 @@ class Settings:
     channel_key: bytes
     whatsapp_url: str
     daily_limit: int
+
+
+def clean(text: str) -> str:
+    """Texto simples para o WhatsApp: sem asteriscos de negrito/markdown nem espaços sobrando."""
+    text = re.sub(r"\*+", "", str(text or ""))
+    text = re.sub(r"[ \t]+\n", "\n", text)
+    return re.sub(r"\n{3,}", "\n\n", text).strip()
+
+
+def personal(text: str, name: str | None) -> str:
+    """Sem nome do cliente, "Olá, !" vira "Olá!"."""
+    return text if name else re.sub(r"\s*,\s*([!?.])", lambda match: match.group(1), text)
 
 
 def log(event: str, **fields: Any) -> None:
@@ -143,12 +157,9 @@ class Engine:
             with self.store(tenant_id) as store:
                 store.update_contact(phone, mode="human", mode_reason="IA indisponível", mode_changed_at=now)
 
+        reply = clean(reply)
         try:
-            key = unseal(self.settings.channel_key, bytes(channel["api_key"]), tenant_id, TOOL, "api_key")
-            if key is None:
-                raise SendFailed("CHANNEL_KEY", False)
-            send_text(self.http, self.settings.whatsapp_url, key.decode(), str(channel["instance_id"]), phone,
-                      reply, f"bot:{items[-1]['event_id']}")
+            self._send(tenant_id, channel, phone, reply, f"bot:{items[-1]['event_id']}")
         except SendFailed as error:
             with self.store(tenant_id) as store:
                 if error.retry and attempts < MAX_ATTEMPTS:
@@ -164,6 +175,107 @@ class Engine:
             store.finish(ids)
         log("replied", tenant=tenant_id, transferred=bool(turn.transferred), booked=len(turn.booked))
         return "transferred" if turn.transferred else "replied"
+
+    def _send(self, tenant_id: UUID, channel: dict[str, Any], phone: str, message: str, key: str) -> None:
+        api_key = unseal(self.settings.channel_key, bytes(channel["api_key"]), tenant_id, TOOL, "api_key")
+        if api_key is None:
+            raise SendFailed("CHANNEL_KEY", False)
+        send_text(self.http, self.settings.whatsapp_url, api_key.decode(), str(channel["instance_id"]), phone,
+                  message, key)
+
+    # --- Mensagens automáticas: lembrete e resgate -----------------------------------------------
+
+    def notify(self, tenant_id: UUID) -> dict[str, int]:
+        """Envia lembretes e resgates devidos de uma empresa. Cada um no máximo uma vez."""
+        counts = {"lembrete": 0, "resgate": 0}
+        now = self.clock()
+        with self.store(tenant_id) as store:
+            if not store.enabled():
+                return counts
+            profile, channel = store.profile(), store.channel()
+            if not profile or not profile.get("flow") or not channel:
+                return counts
+            flow = profile["flow"]
+            rules, texts = flow.get("regras") or {}, flow.get("mensagens") or {}
+            reminders = (store.due_reminders(int(rules.get("lembrete_minutos_antes") or 60))
+                         if rules.get("lembrete_ativo", True) else [])
+            rescues = (store.abandoned(int(rules.get("resgate_apos_minutos") or 30))
+                       if rules.get("resgate_ativo", True) else [])
+            notice = store.rules().minimum_notice_minutes
+        company = profile.get("empresa") or ""
+
+        for item in reminders:
+            values = {
+                "empresa.nome": company, "cliente.nome": item["customer"] or "",
+                "atendimento.data": local_day(item["starts_at"]), "atendimento.horario": local_time(item["starts_at"]),
+                "atendimento.termino": local_time(item["ends_at"]), "atendimento.profissional": item["professional"],
+                "atendimento.servicos": item["services"], "atendimento.valor": money(item["amount_cents"] or 0),
+            }
+            text = personal(render(texts.get("lembrete") or DEFAULT_REMINDER, values), item["customer"])
+            if self._notify_one(tenant_id, channel, item["phone"], "lembrete", str(item["booking_id"]), text):
+                counts["lembrete"] += 1
+
+        for item in rescues:
+            pending = dict((item["state"] or {}).get("pendente") or {})
+            summary = pending.get("resumo") or {}
+            start = datetime.fromisoformat(pending["inicio"]) if pending.get("inicio") else None
+            ref = str(pending.get("id"))
+            if start is None or start < now + timedelta(minutes=max(notice, 30)):
+                # O horário escolhido já passou (ou está em cima): não insiste, só esquece o pedido.
+                with self.store(tenant_id) as store:
+                    if store.claim_notification(item["phone"], "resgate", ref):
+                        store.finish_notification("resgate", ref, "skipped", "HORARIO_PASSOU")
+                    self._drop_pending(store, item["phone"], ref)
+                continue
+            values = {
+                "empresa.nome": company, "cliente.nome": item["name"] or "",
+                "atendimento.servicos": summary.get("servicos", ""), "atendimento.data": summary.get("data", ""),
+                "atendimento.horario": summary.get("horario", ""), "atendimento.termino": summary.get("termino", ""),
+                "atendimento.profissional": summary.get("barbeiro", ""), "atendimento.valor": summary.get("valor", ""),
+                "atendimento.duracao": summary.get("duracao", ""),
+            }
+            text = personal(render(texts.get("resgate") or DEFAULT_RESCUE, values), item["name"])
+            # A ação continua pendente por mais 1 hora: um "sim" do cliente confirma direto
+            # (a confirmação revalida o horário e avisa se ele foi ocupado nesse meio-tempo).
+            pending["expira"] = (now + timedelta(hours=1)).isoformat()
+            if self._notify_one(tenant_id, channel, item["phone"], "resgate", ref, text, pending=pending):
+                counts["resgate"] += 1
+        if any(counts.values()):
+            log("notified", tenant=tenant_id, **counts)
+        return counts
+
+    @staticmethod
+    def _drop_pending(store: BotStore, phone: str, ref: str) -> None:
+        contact = store.contact(phone)
+        state = dict(contact["state"] or {})
+        if str((state.get("pendente") or {}).get("id")) == ref:
+            state.pop("pendente", None)
+            store.update_contact(phone, state=state)
+
+    def _notify_one(self, tenant_id: UUID, channel: dict[str, Any], phone: str, kind: str, ref: str, text: str,
+                    *, pending: dict[str, Any] | None = None) -> bool:
+        with self.store(tenant_id) as store:
+            if not store.claim_notification(phone, kind, ref):
+                return False
+        try:
+            self._send(tenant_id, channel, phone, clean(text), f"{kind}:{ref}")
+        except SendFailed as error:
+            with self.store(tenant_id) as store:
+                store.finish_notification(kind, ref, "failed", error.code)
+                if kind == "resgate":
+                    self._drop_pending(store, phone, ref)
+            log("notify_failed", tenant=tenant_id, kind=kind, code=error.code)
+            return False
+        with self.store(tenant_id) as store:
+            store.finish_notification(kind, ref, "sent")
+            store.add_message(phone, "bot", clean(text), f"{kind}:{ref}")
+            contact = store.contact(phone)
+            if pending is not None:
+                state = dict(contact["state"] or {})
+                if str((state.get("pendente") or {}).get("id")) == ref:
+                    store.update_contact(phone, state={**state, "pendente": pending})
+            store.update_contact(phone, last_outbound_at=self.clock())
+        return True
 
     def _skip_reason(self, store: BotStore, contact: dict, phone: str, items: list[dict], now: datetime) -> str | None:
         if contact["mode"] == "human":

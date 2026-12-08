@@ -7,7 +7,7 @@ import httpx
 import pytest
 
 from app.modules.barber_bot.availability import Busy, Window, free_starts, spread
-from app.modules.barber_bot.engine import Engine
+from app.modules.barber_bot.engine import Engine, clean, personal
 from app.modules.barber_bot.llm import LLMUnavailable, OpenAIChat
 from app.modules.barber_bot.sender import SendFailed, send_text, split_text
 from app.modules.barber_bot.tools import capabilities_of, definitions, money, render
@@ -129,3 +129,10 @@ def test_openai_tool_calls_are_parsed_and_errors_become_unavailable() -> None:
     assert completion.raw["tool_calls"]
     with pytest.raises(LLMUnavailable):
         llm.complete([{"role": "user", "content": "oi"}], [])
+
+
+def test_replies_have_no_asterisks() -> None:
+    assert clean("Agendado para *terça-feira* às **13:30** com *Jefferson*.  \n\n\n\nAté lá!") == \
+        "Agendado para terça-feira às 13:30 com Jefferson.\n\nAté lá!"
+    assert personal("Olá, ! Tudo bem?", "") == "Olá! Tudo bem?"
+    assert personal("Olá, Ana!", "Ana") == "Olá, Ana!"

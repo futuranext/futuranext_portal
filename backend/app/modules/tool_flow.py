@@ -44,6 +44,17 @@ CONFIRMED_TOOLS = frozenset({
     "confirmar_agendamento", "reagendar_atendimento", "cancelar_agendamento",
     "adicionar_lista_espera",
 })
+# Textos padrão das mensagens automáticas (fluxos salvos antes da 0020 não têm esses campos).
+DEFAULT_REMINDER = (
+    "Olá, {{cliente.nome}}! Passando para lembrar do seu horário hoje às {{atendimento.horario}} "
+    "com {{atendimento.profissional}} ({{atendimento.servicos}}). Chegue com alguns minutinhos de "
+    "antecedência. Se não puder vir, é só responder aqui."
+)
+DEFAULT_RESCUE = (
+    "Olá, {{cliente.nome}}! Você estava agendando {{atendimento.servicos}} com "
+    "{{atendimento.profissional}} em {{atendimento.data}} às {{atendimento.horario}} e não chegamos "
+    "a confirmar. Quer que eu confirme? É só responder sim. Se preferir outro horário, me diga."
+)
 PLACEHOLDER = re.compile(r"\{\{\s*([^{}]*?)\s*\}\}")
 
 StepId = Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]{1,39}$")]
@@ -76,6 +87,11 @@ class Rules(Input):
     oferecer_servicos_adicionais: bool = True
     aceitar_audio: bool = True
     falhas_antes_de_transferir: int = Field(2, ge=1, le=5)
+    # Mensagens automáticas: lembrete antes do horário e resgate de agendamento não confirmado.
+    lembrete_ativo: bool = True
+    lembrete_minutos_antes: int = Field(60, ge=15, le=1440)
+    resgate_ativo: bool = True
+    resgate_apos_minutos: int = Field(30, ge=10, le=720)
     # Regra de segurança: não pode ser desligada pela configuração comercial.
     confirmacao_explicita: Literal[True] = True
     horario_atendimento_humano: Text = ""
@@ -117,6 +133,8 @@ class Messages(Input):
     recusa_oferta: Text = ""
     nao_entendi: Text = ""
     ia_indisponivel: Text
+    lembrete: Text = DEFAULT_REMINDER
+    resgate: Text = DEFAULT_RESCUE
 
 
 class Flow(Input):

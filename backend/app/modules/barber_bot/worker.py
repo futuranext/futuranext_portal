@@ -17,6 +17,8 @@ from .engine import Engine
 logger = logging.getLogger("uvicorn.error")
 POLL_SECONDS = 2.0
 PRUNE_SECONDS = 3600
+NOTIFY_SECONDS = 60
+NOTIFY = "__notify__"
 THREADS = 4
 
 
@@ -29,6 +31,7 @@ class BotWorker:
         self.lock = threading.Lock()
         self.thread = threading.Thread(target=self._loop, name="barber-bot-dispatch", daemon=True)
         self.last_prune = 0.0
+        self.last_notify = 0.0
 
     def start(self) -> None:
         self.thread.start()
@@ -65,6 +68,26 @@ class BotWorker:
             submitted += 1
         return submitted
 
+    def tenants(self) -> list[UUID]:
+        with self.engine.database.engine.begin() as connection:
+            connection.execute(text("SET LOCAL statement_timeout = '5000ms'"))
+            return [row.tenant_id for row in connection.execute(
+                text("SELECT tenant_id FROM futuranext.bot_tenants()")).all()]
+
+    def notify_tick(self) -> int:
+        """Lembretes e resgates: uma tarefa por empresa, sem sobrepor a anterior da mesma empresa."""
+        submitted = 0
+        for tenant in self.tenants():
+            key = (tenant, NOTIFY)
+            with self.lock:
+                if key in self.running:
+                    continue
+                future = self.pool.submit(self.engine.notify, tenant)
+                self.running[key] = future
+            future.add_done_callback(lambda _done, key=key: self._done(key))
+            submitted += 1
+        return submitted
+
     def _done(self, key: tuple[UUID, str | None]) -> None:
         with self.lock:
             self.running.pop(key, None)
@@ -73,6 +96,9 @@ class BotWorker:
         while not self.stop_event.is_set():
             try:
                 self.tick()
+                if time.monotonic() - self.last_notify > NOTIFY_SECONDS:
+                    self.last_notify = time.monotonic()
+                    self.notify_tick()
             except Exception:
                 logger.exception("Falha ao buscar mensagens do Barber Manager")
                 self.stop_event.wait(10)

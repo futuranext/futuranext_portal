@@ -127,6 +127,140 @@ function slotActions(slot, save) {
   );
 }
 
+// --- Quadro do dia: colunas por barbeiro, linhas de 15 minutos --------------------------------
+
+const ROW_MINUTES = 15;
+const boardStatus = {
+  scheduled: 'Agendado', confirmed: 'Confirmado', completed: 'Concluído', no_show: 'Falta', blocked: 'Bloqueado',
+};
+const toMinutes = (clock) => Number(clock.slice(0, 2)) * 60 + Number(clock.slice(3, 5));
+const clockLabel = (minutes) => `${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`;
+const weekdayOf = (day) => (new Date(`${day}T12:00:00Z`).getUTCDay() + 6) % 7;
+const todayLocal = () => localInput(new Date()).slice(0, 10);
+
+function daySlots(model, day, ids) {
+  return model.slots.filter((slot) => slot.status !== 'cancelled' && ids.has(slot.professional_id)
+    && localInput(slot.starts_at).slice(0, 10) <= day && localInput(slot.ends_at).slice(0, 10) >= day);
+}
+
+function dayBoard(model, view) {
+  const shown = model.professionals.filter((item) => item.active && (!view.professional || item.id === view.professional));
+  if (!shown.length) return muted('Cadastre um barbeiro ativo para ver o quadro.');
+  const ids = new Set(shown.map((item) => item.id));
+  const weekday = weekdayOf(view.day);
+  const hours = model.hours.filter((item) => item.active && item.weekday === weekday && ids.has(item.professional_id));
+  const slots = daySlots(model, view.day, ids);
+  const span = (slot) => {
+    const start = localInput(slot.starts_at);
+    const end = localInput(slot.ends_at);
+    return [start.slice(0, 10) < view.day ? 0 : toMinutes(start.slice(11)),
+      end.slice(0, 10) > view.day ? 1440 : toMinutes(end.slice(11))];
+  };
+  let first = Math.min(...hours.map((item) => toMinutes(item.opens_at)), ...slots.map((slot) => span(slot)[0]));
+  let last = Math.max(...hours.map((item) => toMinutes(item.closes_at)), ...slots.map((slot) => span(slot)[1]));
+  if (!Number.isFinite(first)) [first, last] = [8 * 60, 20 * 60];
+  first = Math.floor(first / 60) * 60;
+  last = Math.min(1440, Math.ceil(last / 60) * 60);
+  const rows = (last - first) / ROW_MINUTES;
+  const row = (minutes) => Math.round((Math.min(Math.max(minutes, first), last) - first) / ROW_MINUTES) + 2;
+
+  const board = element('div', {class: 'day-board', role: 'table', 'aria-label': `Quadro de ${view.day}`});
+  board.style.gridTemplateColumns = `4.2rem repeat(${shown.length}, minmax(10rem, 1fr))`;
+  board.style.gridTemplateRows = `auto repeat(${rows}, 1.35rem)`;
+  board.append(element('div', {class: 'board-corner'}));
+  shown.forEach((professional, index) => {
+    const own = hours.filter((item) => item.professional_id === professional.id);
+    const capacity = own.reduce((total, item) => total + toMinutes(item.closes_at) - toMinutes(item.opens_at), 0);
+    const appointments = slots.filter((slot) => slot.professional_id === professional.id && slot.kind === 'appointment');
+    const busy = appointments.reduce((total, slot) => {
+      const [start, end] = span(slot);
+      return total + own.reduce((sum, item) => sum + Math.max(0,
+        Math.min(end, toMinutes(item.closes_at)) - Math.max(start, toMinutes(item.opens_at))), 0);
+    }, 0);
+    const occupancy = capacity ? `${Math.round((busy / capacity) * 100)}% ocupado` : 'Sem expediente';
+    const head = element('div', {class: 'board-head', role: 'columnheader'},
+      element('strong', {}, professional.name),
+      element('small', {}, `${appointments.length} atendimento${appointments.length === 1 ? '' : 's'} · ${occupancy}`));
+    head.style.gridColumn = String(index + 2);
+    board.append(head);
+    for (let step = 0; step < rows; step += 1) {
+      const minute = first + step * ROW_MINUTES;
+      const open = own.some((item) => toMinutes(item.opens_at) <= minute && minute < toMinutes(item.closes_at));
+      const cell = element('div', {class: `board-cell ${open ? 'open' : 'closed'}${minute % 60 === 0 ? ' hour' : ''}`});
+      cell.style.gridColumn = String(index + 2);
+      cell.style.gridRow = String(step + 2);
+      board.append(cell);
+    }
+  });
+  for (let minute = first; minute < last; minute += 60) {
+    const label = element('div', {class: 'board-time'}, clockLabel(minute));
+    label.style.gridRow = `${row(minute)} / span 4`;
+    board.append(label);
+  }
+  const services = new Map(model.services.map((item) => [item.id, item.name]));
+  for (const slot of slots) {
+    const [start, end] = span(slot);
+    const text = slot.kind === 'block' ? slot.label : `${slot.label}${slot.service_id ? ` · ${services.get(slot.service_id) ?? ''}` : ''}`;
+    const block = element('div', {class: `board-slot ${slot.status}`, role: 'cell',
+      title: `${clockLabel(start)}–${clockLabel(end)} · ${text} · ${boardStatus[slot.status] ?? ''}`},
+    element('strong', {}, `${clockLabel(start)}–${clockLabel(end)}`), element('span', {}, text));
+    block.style.gridColumn = String([...ids].indexOf(slot.professional_id) + 2);
+    block.style.gridRow = `${row(start)} / ${Math.max(row(end), row(start) + 1)}`;
+    board.append(block);
+  }
+  if (view.day === todayLocal()) {
+    const now = toMinutes(localInput(new Date()).slice(11));
+    if (now >= first && now < last) {
+      const line = element('div', {class: 'board-now', 'aria-hidden': 'true'});
+      line.style.gridRow = String(row(now));
+      line.style.gridColumn = `2 / ${shown.length + 2}`;
+      board.append(line);
+    }
+  }
+  const legend = element('p', {class: 'board-legend muted'},
+    ...['scheduled', 'confirmed', 'completed', 'no_show', 'blocked'].map((status) => element('span', {class: `board-key ${status}`}, boardStatus[status])),
+    element('span', {class: 'board-key free'}, 'Livre'), element('span', {class: 'board-key closed'}, 'Fora do expediente'));
+  return element('div', {class: 'stack compact'}, element('div', {class: 'board-scroll'}, board), legend);
+}
+
+function boardPanel(model, view, load, redraw) {
+  const inRange = (day) => day >= model.range_start && day < model.range_end;
+  const go = async (day) => {
+    view.day = day;
+    if (inRange(day)) {
+      redraw();
+      return null;
+    }
+    const monday = shiftDate(day, -weekdayOf(day));
+    await load(monday, shiftDate(monday, 7));
+    return null;
+  };
+  const status = statusMessage();
+  const actions = element('div', {class: 'form-actions board-toolbar'});
+  for (const [label, target, secondary] of [['◀ Dia anterior', () => shiftDate(view.day, -1), true],
+    ['Hoje', todayLocal, true], ['Próximo dia ▶', () => shiftDate(view.day, 1), true]]) {
+    const control = button(label, secondary);
+    control.addEventListener('click', runAction(control, status, () => go(target())));
+    actions.append(control);
+  }
+  const date = element('input', {type: 'date', value: view.day, 'aria-label': 'Dia do quadro'});
+  date.addEventListener('change', runAction(date, status, () => (date.value ? go(date.value) : null)));
+  const professionals = model.professionals.filter((item) => item.active);
+  const filter = select([['', 'Todos os barbeiros'], ...pairs(professionals)], {'aria-label': 'Filtrar por barbeiro'}, view.professional);
+  filter.addEventListener('change', () => {
+    view.professional = filter.value;
+    redraw();
+  });
+  const refresh = button('Atualizar agenda');
+  refresh.addEventListener('click', runAction(refresh, status, async () => {
+    await load(model.range_start, model.range_end);
+    return 'Agenda atualizada.';
+  }));
+  actions.append(field('Dia', date), field('Barbeiro', filter), refresh);
+  const title = displayDate.format(new Date(`${view.day}T00:00:00Z`));
+  return panel(`Quadro do dia · ${title[0].toUpperCase()}${title.slice(1)}`, actions, status, dayBoard(model, view));
+}
+
 function agendaList(model, canEdit, save) {
   const professionals = new Map(pairs(model.professionals));
   const services = new Map(pairs(model.services));
@@ -149,7 +283,8 @@ function agendaList(model, canEdit, save) {
   return Array.from(sections, ([day, slots]) => panel(displayDate.format(new Date(`${day}T00:00:00Z`)), ...slots));
 }
 
-function scheduleView(model, canEdit, load, save) {
+function scheduleView(model, canEdit, load, save, view, redraw) {
+  if (view.day < model.range_start || view.day >= model.range_end) view.day = model.range_start;
   const start = model.range_start;
   const end = shiftDate(model.range_end, -1);
   const from = inputField('De', 'from', {type: 'date', value: start, required: true});
@@ -185,10 +320,13 @@ function scheduleView(model, canEdit, load, save) {
       : muted('Cadastre profissional, serviço e expediente ativos para agendar.'),
     professionals.length ? disclosure('Bloquear horário', blockForm(professionals, save)) : null,
   ) : null;
-  const entries = agendaList(model, canEdit, save);
+  const filtered = view.professional
+    ? {...model, slots: model.slots.filter((slot) => slot.professional_id === view.professional)} : model;
+  const entries = agendaList(filtered, canEdit, save);
   return [
+    boardPanel(model, view, load, redraw),
     panel('Período da agenda', rangeForm, periods),
-    panel('Resumo do período', metrics), create,
+    panel('Resumo do período (todos os barbeiros)', metrics), create,
     model.truncated ? notice('A lista mostra os primeiros 600 registros. Reduza o período para consultar os demais.') : null,
     ...(entries.length ? entries : [panel('Horários registrados', muted('Não há registros no período selecionado.'))]),
   ];
@@ -349,6 +487,11 @@ export async function renderAgenda(target, {tenant, tool, signal, canEdit}) {
   // O link de aceite do WhatsApp (#aceite=...) abre direto a aba de conexão.
   let selected = tool.slug === 'barbearia' && location.hash.startsWith('#aceite=') ? 'whatsapp' : 'agenda';
   let revision = 0;
+  const today = todayLocal();
+  const view = {
+    day: today >= model.range_start && today < model.range_end ? today : model.range_start,
+    professional: '',
+  };
   const content = element('div', {class: 'stack'});
   const feedback = statusMessage();
   const tabs = [['agenda', 'Agenda'], ['catalog', 'Cadastros'], ['conversation', 'Configuração de conversa']];
@@ -447,10 +590,17 @@ export async function renderAgenda(target, {tenant, tool, signal, canEdit}) {
     }
     const sections = selected === 'catalog' ? catalogView(model, canEdit, save)
       : selected === 'conversation' ? conversationView(model.conversation, canEdit, save)
-        : scheduleView(model, canEdit, load, save);
+        : scheduleView(model, canEdit, load, save, view, draw);
     content.replaceChildren(...sections.filter(Boolean));
   }
 
   target.replaceChildren(navigation, feedback, content);
   draw();
+
+  // A agenda se atualiza sozinha a cada minuto, exceto com formulário aberto ou em edição.
+  const timer = setInterval(() => {
+    const editing = content.querySelector('details[open]') || content.contains(document.activeElement);
+    if (selected === 'agenda' && !editing && !document.hidden) void load(model.range_start, model.range_end).catch(() => {});
+  }, 60000);
+  signal?.addEventListener('abort', () => clearInterval(timer));
 }

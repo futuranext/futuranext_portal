@@ -150,3 +150,29 @@ p { overflow-wrap: anywhere; }
 .chat-message small { color: var(--muted); }
 .chat-message.bot, .chat-message.equipe { justify-self: end; background: var(--pale-green); }
 .chat-message.equipe { border-color: var(--green-dark); }
+
+/* Quadro do dia da agenda (Barber Manager e clínica) */
+.board-toolbar { align-items: end; }
+.board-toolbar .field { min-width: 11rem; margin: 0; }
+.board-scroll { overflow-x: auto; border: 1px solid var(--border); border-radius: 10px; background: #fff; }
+.day-board { display: grid; position: relative; min-width: max-content; }
+.board-corner, .board-head { position: sticky; top: 0; z-index: 3; background: #fff; border-bottom: 2px solid var(--border); }
+.board-head { padding: .55rem .6rem; display: grid; gap: .1rem; border-left: 1px solid var(--border); }
+.board-head small { color: var(--muted); font-size: .78rem; }
+.board-time { grid-column: 1; padding: .1rem .45rem; font-size: .78rem; font-weight: 700; color: var(--muted); border-top: 1px solid var(--border); }
+.board-cell { border-left: 1px solid var(--border); border-top: 1px dotted #e3ebe6; }
+.board-cell.hour { border-top: 1px solid #cfdcd4; }
+.board-cell.open { background: #fff; }
+.board-cell.closed { background: repeating-linear-gradient(135deg, #f1f3f2 0 6px, #e8ecea 6px 12px); }
+.board-slot { z-index: 2; margin: 1px 4px; padding: .2rem .45rem; border-radius: 6px; overflow: hidden; font-size: .8rem; line-height: 1.2; display: grid; align-content: start; gap: .1rem; border-left: 4px solid; box-shadow: 0 1px 2px rgb(0 0 0 / .08); }
+.board-slot span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.board-slot.scheduled, .board-key.scheduled { background: #dbeafe; border-color: #2563eb; color: #1e3a8a; }
+.board-slot.confirmed, .board-key.confirmed { background: #d1fae5; border-color: #059669; color: #064e3b; }
+.board-slot.completed, .board-key.completed { background: #e5e7eb; border-color: #6b7280; color: #374151; }
+.board-slot.no_show, .board-key.no_show { background: #fee2e2; border-color: #dc2626; color: #7f1d1d; }
+.board-slot.blocked, .board-key.blocked { background: #fef3c7; border-color: #d97706; color: #78350f; }
+.board-now { z-index: 4; height: 0; border-top: 2px solid #dc2626; align-self: start; pointer-events: none; }
+.board-legend { display: flex; flex-wrap: wrap; gap: .5rem; margin: 0; }
+.board-key { padding: .15rem .5rem; border-radius: 999px; font-size: .78rem; border-left: 4px solid; }
+.board-key.free { background: #fff; border: 1px solid var(--border); }
+.board-key.closed { background: #eceeed; border-color: #b8bfbb; }
