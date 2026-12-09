@@ -250,9 +250,29 @@ class OccupancyRow(BaseModel):
     expected_amount_cents: int = 0
 
 
+class ServiceUsage(BaseModel):
+    """Atendimentos não cancelados de um serviço, por dia e profissional."""
+
+    day: date
+    professional_id: UUID
+    service_id: UUID
+    appointments: int = 0
+    booked_minutes: int = 0
+    completed_amount_cents: int = 0
+    expected_amount_cents: int = 0
+
+
+class NamedItem(BaseModel):
+    id: UUID
+    name: str
+    active: bool
+
+
 class Occupancy(BaseModel):
     timezone: Literal["America/Sao_Paulo"] = "America/Sao_Paulo"
     range_start: date
     range_end: date
     professionals: list[Professional]
+    services: list[NamedItem] = Field(default_factory=list)
     rows: list[OccupancyRow]
+    service_rows: list[ServiceUsage] = Field(default_factory=list)

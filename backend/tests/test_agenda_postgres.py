@@ -340,6 +340,11 @@ def test_occupancy_report_counts_open_booked_and_blocked_minutes(agenda: Verifie
     assert row["booked_minutes"] == 120 and row["blocked_minutes"] == 30
     assert row["appointments"] == 2 and row["expected_amount_cents"] == 10000
     assert any(item["id"] == professional["id"] for item in body["professionals"])
+    usage = [item for item in body["service_rows"] if item["professional_id"] == professional["id"]]
+    assert usage == [{"day": str(day), "professional_id": professional["id"], "service_id": service["id"],
+                      "appointments": 2, "booked_minutes": 120, "completed_amount_cents": 0,
+                      "expected_amount_cents": 10000}]
+    assert any(item["id"] == service["id"] for item in body["services"])
 
     too_long = {"from": str(day), "to": str(day + timedelta(days=400))}
     assert client.get(f"{base}/occupancy", headers=agenda.alice, params=too_long).status_code == 422

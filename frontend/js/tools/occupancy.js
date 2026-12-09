@@ -1,5 +1,6 @@
 // Relatório de ocupação da agenda: período, profissional e agrupamento, com exportação CSV e impressão.
 import {api} from '../client.js';
+import {comparison} from './occupancy-chart.js';
 import {button, element, field, muted, notice, panel, select, statusMessage, UserMessage} from '../ui.js';
 
 const timeZone = 'America/Sao_Paulo';
@@ -39,6 +40,8 @@ function presets() {
     next_30: ['Próximos 30 dias', now, shift(now, 29)],
     last_30: ['Últimos 30 dias', shift(now, -29), now],
     last_90: ['Últimos 90 dias', shift(now, -89), now],
+    last_6m: ['Últimos 6 meses', monthStart(now, -5), shift(monthStart(now, 1), -1)],
+    year: ['Este ano', `${now.slice(0, 4)}-01-01`, `${now.slice(0, 4)}-12-31`],
   };
 }
 
@@ -197,6 +200,7 @@ function printReport(section) {
 export async function renderOccupancy(target, {base, signal, professionals = [], staff = ['Barbeiro', 'barbeiros']}) {
   const options = presets();
   const filters = {preset: 'month', first: options.month[1], last: options.month[2], professional: '', group: 'day'};
+  const compareState = {split: 'professional', measure: 'appointments'};
   const presetControl = select([...Object.entries(options).map(([key, [label]]) => [key, label]), ['custom', 'Personalizado']],
     {name: 'preset'}, filters.preset);
   const firstControl = element('input', {type: 'date', name: 'from', value: filters.first, required: true});
@@ -244,6 +248,7 @@ export async function renderOccupancy(target, {base, signal, professionals = [],
       element('h2', {}, 'Relatório de ocupação'),
       muted(`${formatDay(report.range_start)} a ${formatDay(data.last)} · ${who}`),
       tiles(data.total),
+      comparison(report, {professional: filters.professional, staff, state: compareState}),
       ...periodRows,
       filters.professional ? null : table(`Ocupação por ${staff[0].toLowerCase()}`, staff[0], data.team),
       table('Ocupação por dia da semana', 'Dia da semana', data.byWeekday),

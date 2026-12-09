@@ -272,11 +272,35 @@ class AgendaRepository(Repository):
             begin=day_boundary(first),
             end=day_boundary(last),
         )
+        service_rows = self._rows(
+            f"""SELECT (starts_at AT TIME ZONE 'America/Sao_Paulo')::date AS day, professional_id, service_id,
+                count(*) AS appointments,
+                coalesce(sum(extract(epoch FROM ends_at - starts_at) / 60), 0)::int AS booked_minutes,
+                coalesce(sum(service_price_cents) FILTER (WHERE status = 'completed'), 0)
+                    AS completed_amount_cents,
+                coalesce(sum(service_price_cents) FILTER (
+                    WHERE status IN ('scheduled', 'confirmed', 'completed')), 0) AS expected_amount_cents
+            FROM futuranext.agenda_slots
+            WHERE {CURRENT_TENANT} AND starts_at >= :begin AND starts_at < :end
+                AND kind = 'appointment' AND status <> 'cancelled' AND service_id IS NOT NULL
+            GROUP BY 1, 2, 3
+            ORDER BY 1, 2, 3""",
+            **self.scope,
+            begin=day_boundary(first),
+            end=day_boundary(last),
+        )
+        # Inclui serviços inativos: o histórico continua com o nome certo.
+        services = self._rows(
+            f"SELECT id, name, active FROM futuranext.agenda_services WHERE {CURRENT_TENANT} ORDER BY name, id",
+            **self.scope,
+        )
         return {
             "range_start": first,
             "range_end": last,
             "professionals": self.catalog("professional"),
+            "services": services,
             "rows": rows,
+            "service_rows": service_rows,
         }
 
     def snapshot(self, first: date, last: date) -> Record:

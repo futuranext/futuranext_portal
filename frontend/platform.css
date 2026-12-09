@@ -197,11 +197,28 @@ p { overflow-wrap: anywhere; }
 .occupancy-bar span.over { background: var(--navy); }
 .occupancy-value { min-width: 3.2rem; text-align: right; font-weight: 600; color: var(--ink); }
 
+.compare h3 { margin: .5rem 0 0; font-size: 1.05rem; }
+.compare-plot { position: relative; }
+.compare-chart { display: block; width: 100%; height: auto; overflow: visible; }
+.compare-chart .grid { stroke: #e6ece9; stroke-width: 1; }
+.compare-chart .baseline { stroke: #b9c7c1; stroke-width: 1; }
+.compare-chart .tick { fill: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.compare-chart .value { fill: var(--ink); font-size: 12px; font-weight: 600; }
+.compare-chart .hit { fill: transparent; cursor: default; outline: none; }
+.compare-chart .hit:focus-visible { stroke: var(--ink); stroke-width: 1.5; stroke-dasharray: 3 3; }
+.panel ul.compare-legend { display: flex; flex-wrap: wrap; gap: .35rem 1rem; margin: 0; padding: 0; list-style: none; font-size: .85rem; color: var(--ink); }
+.compare-legend li, .compare-tooltip span { display: inline-flex; align-items: center; gap: .4rem; }
+.compare-legend i, .compare-tooltip i { width: 10px; height: 10px; border-radius: 3px; display: inline-block; }
+.compare-tooltip { position: absolute; transform: translate(-50%, calc(-100% - 8px)); display: grid; gap: .15rem; padding: .45rem .65rem; background: #fff; border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 6px 18px rgb(8 26 42 / 12%); font-size: .82rem; color: var(--ink); white-space: nowrap; pointer-events: none; z-index: 5; }
+.compare-tooltip strong { text-transform: capitalize; }
+.compare-table summary { cursor: pointer; color: var(--green-dark); font-size: .9rem; }
+
 @media print {
   body.printing-report * { visibility: hidden; }
   body.printing-report .print-target, body.printing-report .print-target * { visibility: visible; }
   body.printing-report .print-target { position: absolute; inset: 0 auto auto 0; width: 100%; border: 0; padding: 0; }
   body.printing-report .report-scroll { overflow: visible; }
   body.printing-report .report-table tr { break-inside: avoid; }
+  body.printing-report .compare-chart path, body.printing-report .compare-legend i,
   body.printing-report .occupancy-bar, body.printing-report .occupancy-bar span { print-color-adjust: exact; -webkit-print-color-adjust: exact; }
 }

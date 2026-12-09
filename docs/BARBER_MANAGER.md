@@ -327,7 +327,8 @@ As capacidades seguem o fluxo: sem `confirmar_agendamento` em nenhuma etapa, o b
 - **Indicadores:** ocupação (reservado ÷ disponível), atendimentos, concluídos, faltas, cancelados, faturado e previsto; tabelas por período, por barbeiro e por dia da semana, com barra de ocupação.
 - **Cálculo:** disponível = expediente semanal cadastrado (o atual, sem histórico) menos bloqueios; reservado = agendamentos não cancelados, inclusive faltas, contados no dia em que começam.
 - **Exportação:** planilha CSV (separador `;`, abre no Excel em português) com uma linha por dia e barbeiro, e impressão/PDF só do relatório.
-- **API:** `GET /api/v1/tenants/{id}/tools/{barbearia|clinica}/agenda/occupancy?from=AAAA-MM-DD&to=AAAA-MM-DD` (fim exclusivo; padrão é o mês atual), mesma permissão de leitura da agenda.
+- **Comparativo por mês:** gráfico de colunas por mês, com o total ou dividido por barbeiro ou por serviço, nas medidas atendimentos, faturamento previsto, faturado (concluídos) ou horas reservadas. Mostra até 6 grupos (os demais somam em "Outros"), com legenda, dica ao passar o mouse e a tabela com os números. Respeita o filtro de barbeiro. Períodos prontos "Últimos 6 meses" e "Este ano".
+- **API:** `GET /api/v1/tenants/{id}/tools/{barbearia|clinica}/agenda/occupancy?from=AAAA-MM-DD&to=AAAA-MM-DD` (fim exclusivo; padrão é o mês atual), mesma permissão de leitura da agenda. Traz `rows` (dia × profissional) e `service_rows` (dia × profissional × serviço, agendamentos não cancelados), com `services` incluindo os inativos.
 
 ## 14. Decisões (08/12/2026)
 
