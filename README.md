@@ -22,7 +22,7 @@ A solicitação atual do usuário define o escopo. Mudanças rotineiras e revers
 | Repositório | `https://github.com/futuranext/futuranext_portal`, branch `main`, commit `13e5d69` |
 | Site | `https://futuranext.com.br`, Cloudflare Pages conectado ao GitHub |
 | API | `https://api.futuranext.com.br`, imagem `futuranext-api:13e5d69`, publicada pelo [passo a passo](docs/ATUALIZAR_API.md) |
-| Banco | Supabase PostgreSQL, revisão `0021_cotacao_template` (09/12/2026, API `futuranext-api:aff5b30`, cotação `futuranext-cotacao:aff5b30`, Caddy com upload do template até 11 MB, backup prévio em `/opt/futuranext/deploy-aff5b30.*`); antes `0020_barber_notifications` (08/12/2026); antes `0016_cotacao_seguros` (publicada em 30/11/2026, backup prévio em `/opt/futuranext/deploy-4409055.*`) |
+| Banco | Supabase PostgreSQL, revisão `0021_cotacao_template` (09/12/2026, API `futuranext-api:aff5b30`, cotação `futuranext-cotacao:aff5b30`, Caddy com upload do template até 11 MB, backup prévio em `/opt/futuranext/deploy-aff5b30.*`; depois API `futuranext-api:5613de8` com o nome do template na URL, backup em `/opt/futuranext/deploy-5613de8.*`); antes `0020_barber_notifications` (08/12/2026); antes `0016_cotacao_seguros` (publicada em 30/11/2026, backup prévio em `/opt/futuranext/deploy-4409055.*`) |
 | Saúde da API | `/health/ready` respondeu com sucesso |
 | Autenticação | Supabase Auth, MFA TOTP obrigatório e troca de senha inicial implementados |
 | Exclusão de usuários | Implementada no portal e na API |
