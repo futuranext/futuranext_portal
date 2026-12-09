@@ -11,7 +11,19 @@
 		Referrer-Policy no-referrer
 		-Server
 	}
-	request_body {
+	# Template Word da Cotação de Seguros (até 10 MB, conferido também pela API); o resto, 1 MB.
+	@cotacao_template {
+		method PUT
+		path_regexp ^/api/v1/tenants/[0-9a-fA-F-]{36}/tools/cotacao-seguros/delivery/template$
+	}
+	request_body @cotacao_template {
+		max_size 11MB
+	}
+	@small_body not {
+		method PUT
+		path_regexp ^/api/v1/tenants/[0-9a-fA-F-]{36}/tools/cotacao-seguros/delivery/template$
+	}
+	request_body @small_body {
 		max_size 1MB
 	}
 

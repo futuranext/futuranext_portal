@@ -12,9 +12,11 @@ from typing import Any
 from psycopg.types.json import Jsonb
 
 from .bot.defaults import DEFAULT_SCHEDULE, default_swissre_rules
+from .bot.quote_template import DEFAULT_DELIVERY
 from .database import Database
 
-SETTING_DEFAULTS = {'bot_schedule': lambda: copy.deepcopy(DEFAULT_SCHEDULE), 'swissre_rules': default_swissre_rules}
+SETTING_DEFAULTS = {'bot_schedule': lambda: copy.deepcopy(DEFAULT_SCHEDULE), 'swissre_rules': default_swissre_rules,
+                    'quotation_delivery': lambda: dict(DEFAULT_DELIVERY)}
 MEDIA_PLACEHOLDER = '[Mídia recebida; download não disponível no MVP]'
 
 
@@ -226,6 +228,22 @@ class Store:
                 INSERT INTO cotacao.settings (tenant_id, key, value, updated_by) VALUES (%s, %s, %s, %s)
                 ON CONFLICT (tenant_id, key) DO UPDATE SET value = EXCLUDED.value, updated_at = now(),
                     updated_by = EXCLUDED.updated_by''', (self.tenant, key, Jsonb(_clean(value)), user_email))
+
+    # --- Template da cotação no modelo da corretora ---------------------------------------------
+
+    def template(self, *, content: bool = True) -> dict | None:
+        columns = 'filename, content, octet_length(content) AS size' if content else 'filename, octet_length(content) AS size'
+        with self.db.tx() as conn:
+            return conn.execute(f'SELECT {columns}, updated_at, updated_by FROM cotacao.quotation_template '
+                                'WHERE tenant_id = %s', (self.tenant,)).fetchone()
+
+    def save_template(self, filename: str, content: bytes, *, user_email: str | None) -> None:
+        with self.db.tx() as conn:
+            conn.execute('''
+                INSERT INTO cotacao.quotation_template (tenant_id, filename, content, updated_by)
+                VALUES (%s, %s, %s, %s)
+                ON CONFLICT (tenant_id) DO UPDATE SET filename = EXCLUDED.filename, content = EXCLUDED.content,
+                    updated_at = now(), updated_by = EXCLUDED.updated_by''', (self.tenant, filename, content, user_email))
 
     # --- Sessão do bot ----------------------------------------------------------------------------
 

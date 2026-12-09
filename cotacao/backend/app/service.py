@@ -14,6 +14,7 @@ import re
 import time
 from contextlib import asynccontextmanager
 from typing import Annotated, Any, Literal
+from urllib.parse import unquote
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request
@@ -33,6 +34,8 @@ PHONE = re.compile(r'[0-9]{10,15}')
 QUOTE_ID = re.compile(r'[A-Za-z0-9_-]{1,80}')
 COMPLETED = re.compile(r'\bCota(?:ç|c)(?:ã|a)o\s*#\s*(\d{5,30})\s+conclu(?:í|i)da\s+com\s+sucesso\b', re.IGNORECASE)
 SIGNATURE_TOLERANCE = 300
+MODEL_SUFFIX = '_modelo'
+TEMPLATE_UPLOAD_LIMIT = 10 * 1024 * 1024
 COMPLETION_MESSAGE = """*Cotação finalizada por nosso especialista!*
 
 Sua proposta personalizada foi processada e será enviada em breve.
@@ -56,6 +59,13 @@ class ModeInput(Strict):
 
 class SendInput(Strict):
     message: str = Field(min_length=1, max_length=4000)
+
+
+class DeliveryInput(Strict):
+    send_swissre_pdf: bool
+    send_template: bool
+    iof_percent: float = Field(ge=0, le=100)
+    installments: int = Field(ge=1, le=24)
 
 
 class TopicInput(BaseModel):
@@ -162,6 +172,8 @@ def conversation_files(store, phone: str, messages: list[dict]) -> list[dict]:
     # PDFs antigos sem vínculo em quotations: só entram com a mensagem de conclusão enviada pelo bot.
     proven = {found for item in messages if item['sender'] == 'bot' for found in COMPLETED.findall(item['message'])}
     ids += sorted(proven - set(ids))
+    # Cotação no modelo da corretora (template preenchido pelo bot) fica logo após o PDF da SwissRe.
+    ids = [found for item in ids for found in (item, f'{item}{MODEL_SUFFIX}')]
     names = store.pdf_names(ids)
     return [{'filename': names[item], 'cotacao_id': item, 'mime_type': 'application/pdf',
              'url': f'/quotations/{item}/pdf'} for item in ids if item in names]
@@ -341,6 +353,84 @@ def put_rules(body: dict, user: Admin, request: Request):
     from .bot.swissre_rules_repository import save_active_rules
     save_active_rules(json_object(body), user_email=user.email)
     return {'success': True, 'message': 'Regras SwissRe atualizadas com sucesso'}
+
+
+def delivery_public(store) -> dict:
+    """Opções de envio da cotação, dados do template e marcadores disponíveis."""
+    from .bot.quote_template import (
+        DEFAULT_DELIVERY,
+        FIELDS,
+        TemplateError,
+        normalize_delivery,
+        template_tags,
+    )
+    try:
+        options = normalize_delivery(store.setting('quotation_delivery'))
+    except TemplateError:
+        options = dict(DEFAULT_DELIVERY)
+    template, info = store.template(), None
+    if template:
+        try:
+            tags = template_tags(bytes(template['content']))
+        except TemplateError:
+            tags = []
+        info = {'filename': template['filename'], 'size': template['size'], 'updated_at': iso_sp(template['updated_at']),
+                'updated_by': template['updated_by'], 'tags': tags, 'unknown_tags': [tag for tag in tags if tag not in FIELDS]}
+    return {**options, 'template': info,
+            'fields': [{'name': name, 'description': text} for name, text in FIELDS.items()]}
+
+
+@router.get('/delivery')
+def get_delivery(_user: Agent, request: Request):
+    return delivery_public(get_store(request))
+
+
+@router.put('/delivery')
+def put_delivery(body: DeliveryInput, user: Admin, request: Request):
+    from .bot.quote_template import TemplateError, normalize_delivery
+    store = get_store(request)
+    try:
+        options = normalize_delivery(body.model_dump())
+    except TemplateError as error:
+        raise HTTPException(422, str(error)) from None
+    if options['send_template'] and not store.template(content=False):
+        raise HTTPException(422, 'Envie o template antes de ativar a cotação no modelo da corretora.')
+    store.save_setting('quotation_delivery', options, user_email=user.email)
+    return delivery_public(store)
+
+
+@router.get('/delivery/template')
+def get_template(_user: Agent, request: Request):
+    from .bot.quote_template import DOCX_MIME
+    template = get_store(request).template()
+    if not template:
+        raise HTTPException(404, 'Nenhum template enviado.')
+    return Response(bytes(template['content']), media_type=DOCX_MIME,
+                    headers={'Content-Disposition': 'attachment; filename="modelo-cotacao.docx"'})
+
+
+def template_filename(value: str) -> str:
+    name = re.sub(r'[^\w\- ().,]', ' ', unquote(value or '').replace('\\', '/').rsplit('/', 1)[-1])
+    name = ' '.join(name.split())
+    if not name.lower().endswith('.docx'):
+        raise HTTPException(422, 'Envie um arquivo Word (.docx).')
+    return name[-200:]
+
+
+@router.put('/delivery/template')
+async def put_template(user: Admin, request: Request):
+    from .bot.quote_template import TemplateError, template_tags
+    filename = template_filename(request.headers.get('x-filename', ''))
+    content = await request.body()
+    if len(content) > TEMPLATE_UPLOAD_LIMIT:
+        raise HTTPException(413, 'Envie um arquivo Word (.docx) de até 10 MB.')
+    try:
+        await run_in_threadpool(template_tags, content)
+    except TemplateError as error:
+        raise HTTPException(422, str(error)) from None
+    store = get_store(request)
+    await run_in_threadpool(store.save_template, filename, content, user_email=user.email)
+    return await run_in_threadpool(delivery_public, store)
 
 
 webhooks = APIRouter(include_in_schema=False)

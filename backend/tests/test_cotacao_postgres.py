@@ -24,6 +24,8 @@ class Recorder:
             return httpx.Response(200, content=b"%PDF-1.4", headers={"Content-Type": "application/pdf"})
         if request.url.path.endswith("/send"):
             return httpx.Response(409, json={"detail": "O WhatsApp da empresa está desconectado."})
+        if request.method == "GET" and request.url.path.endswith("/delivery/template"):
+            return httpx.Response(200, content=b"PKdocx")
         if request.url.path.endswith("/stats"):
             return httpx.Response(500, json={"detail": "interno"})
         return httpx.Response(200, json={"ok": True, "path": request.url.path})
@@ -102,3 +104,36 @@ def test_requires_license_and_configured_service(platform: Platform) -> None:  #
     with TestClient(build(platform, platform.bob, "bob@example.test", None)) as client:
         assert client.get(base_b).json() == {"configured": False, "can_manage": False}
         assert client.get(f"{base_b}/conversations").status_code == 503
+
+
+def test_quotation_template_is_forwarded_as_file(platform: Platform) -> None:  # noqa: F811
+    license_cotacao(platform, platform.tenant_a)
+    license_cotacao(platform, platform.tenant_b)
+    recorder = Recorder()
+    base_a = f"/api/v1/tenants/{platform.tenant_a}/tools/cotacao-seguros"
+    base_b = f"/api/v1/tenants/{platform.tenant_b}/tools/cotacao-seguros"
+    template = b"PK" + bytes(range(256)) * 40
+    with TestClient(build(platform, platform.bob, "bob@example.test", recorder)) as client:
+        assert client.get(f"{base_b}/delivery").json()["ok"]
+        download = client.get(f"{base_b}/delivery/template")
+        assert download.content == b"PKdocx"
+        assert download.headers["content-type"].startswith("application/vnd.openxmlformats")
+        count = len(recorder.calls)
+        assert client.put(f"{base_b}/delivery", json={"send_template": True}).status_code == 403
+        assert client.put(f"{base_b}/delivery/template", content=template).status_code == 403
+        assert len(recorder.calls) == count
+    with TestClient(build(platform, platform.alice, "alice@example.test", recorder)) as client:
+        saved = client.put(
+            f"{base_a}/delivery/template", content=template,
+            headers={"Content-Type": "application/octet-stream", "X-Filename": "Cota%C3%A7%C3%A3o.docx"},
+        )
+        assert saved.json()["ok"]
+        call = recorder.calls[-1]
+        assert call.method == "PUT" and call.url.path.endswith("/cotacao/delivery/template")
+        assert call.content == template and call.headers["x-filename"] == "Cota%C3%A7%C3%A3o.docx"
+        assert call.headers["content-type"].startswith("application/vnd.openxmlformats")
+        assert call.headers["x-actor-role"] == "admin"
+        assert client.put(f"{base_a}/delivery/template", content=b"").status_code == 422
+        big = client.put(f"{base_a}/delivery/template", content=b"0" * (10 * 1024 * 1024 + 1))
+        assert big.status_code == 413
+        assert client.put(f"{base_a}/delivery", json={"send_template": True}).json()["ok"]

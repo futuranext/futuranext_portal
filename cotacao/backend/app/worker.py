@@ -44,6 +44,17 @@ class BotStorage:
     def save_quotation_pdf(self, *args, **kwargs):
         return None
 
+    def quotation_delivery(self) -> dict:
+        """Opções de "Envio da cotação" no portal (PDF da SwissRe, modelo da corretora, IOF, parcelas)."""
+        return self.store.setting('quotation_delivery')
+
+    def quotation_template(self) -> bytes | None:
+        template = self.store.template()
+        return bytes(template['content']) if template else None
+
+    def save_document(self, cotacao_id: str, filename: str, content: bytes) -> None:
+        self.store.save_pdf(cotacao_id, filename, content)
+
     def notify_agent_needed(self, *args, **kwargs):
         return None
 

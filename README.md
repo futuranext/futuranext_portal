@@ -294,11 +294,12 @@ Continuam pendentes upload/processamento de lotes, fila fiscal, executor, assina
 
 Slug `cotacao-seguros`. O portal de agentes e o bot vieram de `C:\RPA\RPA_Cotacao_de_Seguro_V1.0` e agora rodam na FuturaNext. Guia completo em [COTACAO_SEGUROS.md](docs/COTACAO_SEGUROS.md).
 
-- **Tela:** `/portal/cotacao-seguros` (Dashboard, Conversas, Cotações, Regras SwissRe, FAQ e Horário do bot), com a sessão e o MFA do portal. A ferramenta e o menu "Portal de cotações" levam até ela.
-- **API:** `/api/v1/tenants/{tenant_id}/tools/cotacao-seguros/...` (`backend/app/modules/cotacao.py`) confere licença e perfil e repassa ao serviço interno `cotacao-api:8000` com `FN_COTACAO_SERVICE_TOKEN`. Qualquer usuário com a ferramenta atende conversas. FAQ, horário e regras exigem `cliente_admin`.
+- **Tela:** `/portal/cotacao-seguros` (Dashboard, Conversas, Cotações, Regras SwissRe, Envio da cotação, FAQ e Horário do bot), com a sessão e o MFA do portal. A ferramenta e o menu "Portal de cotações" levam até ela.
+- **API:** `/api/v1/tenants/{tenant_id}/tools/cotacao-seguros/...` (`backend/app/modules/cotacao.py`) confere licença e perfil e repassa ao serviço interno `cotacao-api:8000` com `FN_COTACAO_SERVICE_TOKEN`. Qualquer usuário com a ferramenta atende conversas. FAQ, horário, regras e envio da cotação exigem `cliente_admin`.
 - **Bot:** `cotacao/` recebe o webhook assinado do WhatsApp FuturaNext em `/cotacao/webhooks/whatsapp`, grava em `cotacao.inbound_events` e o worker responde com a mesma lógica do projeto original (fluxo, FAQ, OpenAI, SwissRe e PDF). O estado da conversa fica em `cotacao.bot_sessions`.
 - **Dados:** schema privado `cotacao` (`0016_cotacao_seguros`), papel `cotacao_app` com RLS por empresa. `cotacao/scripts/import_mongo.py` copia o MongoDB antigo (somente leitura, idempotente).
 - **Etiquetas:** as etiquetas do WhatsApp Business do número aparecem na lista e no detalhe das conversas, com filtro.
+- **Envio da cotação (09/12/2026):** a corretora escolhe enviar o PDF da SwissRe, a cotação no modelo dela (template Word em `cotacao.quotation_template`, preenchido pelo bot e convertido pelo Word do computador do bot) ou os dois. Opção 1 = prêmio da Básica + IOF (7,38%), Opção 2 = prêmio total, ambas em 6x. Detalhes em [COTACAO_SEGUROS.md](docs/COTACAO_SEGUROS.md#envio-da-cotação-pdf-da-swissre-e-modelo-da-corretora-09122026).
 - **Opt-out:** `SAIR`, `PARAR` e `STOP` bloqueiam o contato no WhatsApp FuturaNext. `CANCELAR` deixou de bloquear em 08/12/2026 (decisão do Barber Manager). O texto do bot da Equinos não usa "cancelar" para voltar ao menu.
 
 ### WhatsApp
@@ -409,8 +410,9 @@ Antes de ativar pagamentos reais, configure credenciais e homologue o formato at
 | `0018_barber_whatsapp` | Licença do Barber Manager inclui o WhatsApp, `bot_channels` e `bot_inbound_events` (canal automático do bot), cópia do modelo sem FAQ/base da Stylus e exclusão de serviços e produtos |
 | `0019_barber_bot` | Atendente de IA: contexto `bot_scope` e políticas `bot_*`, fila por cliente (`contact`, lease), `bot_contacts`, `bot_messages`, `bot_bookings`, `bot_preferences`, `bot_profile`, `bot_pending_work` e `bot_prune`. Eventos anteriores ao bot ficam marcados como processados |
 | `0020_barber_notifications` | `bot_notifications` (lembrete antes do horário e resgate de agendamento não confirmado, uma vez cada) e `bot_tenants()` |
+| `0021_cotacao_template` | `cotacao.quotation_template` (template Word da corretora) e chave `quotation_delivery` em `cotacao.settings` (o que o bot envia ao cliente) |
 
-Head atual `0020_barber_notifications`. A readiness exige revisão exata, runtime `fn_app` e RLS ativo. Ao criar migração, ajuste `Database.ready()` e os testes dependentes da revisão.
+Head atual `0021_cotacao_template`. A readiness exige revisão exata, runtime `fn_app` e RLS ativo. Ao criar migração, ajuste `Database.ready()` e os testes dependentes da revisão.
 
 Migrações publicadas compõem o histórico. Evoluções posteriores recebem revisão nova, aplicada pela imagem que a contém.
 
@@ -605,7 +607,7 @@ migrate current
 migrate heads
 ~~~
 
-Confira revisão atual e head antes de aplicar. No código atual, head `0020_barber_notifications` (publicação em [COTACAO_SEGUROS.md](docs/COTACAO_SEGUROS.md); a `0014` está em [LANCAMENTO_COMERCIAL.md](docs/LANCAMENTO_COMERCIAL.md)). A 0013 cria os papéis `wa_api`/`wa_worker` sem login; ative-os com `python -m app.db_admin setup-whatsapp-roles` (variáveis `WA_API_DB_PASSWORD` e `WA_WORKER_DB_PASSWORD`).
+Confira revisão atual e head antes de aplicar. No código atual, head `0021_cotacao_template` (publicação em [COTACAO_SEGUROS.md](docs/COTACAO_SEGUROS.md); a `0014` está em [LANCAMENTO_COMERCIAL.md](docs/LANCAMENTO_COMERCIAL.md)). A 0013 cria os papéis `wa_api`/`wa_worker` sem login; ative-os com `python -m app.db_admin setup-whatsapp-roles` (variáveis `WA_API_DB_PASSWORD` e `WA_WORKER_DB_PASSWORD`).
 
 ### Backup antes da migração
 

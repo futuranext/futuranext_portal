@@ -10,6 +10,7 @@ import Quotations from './pages/Quotations'
 import FaqManager from './pages/FaqManager'
 import SwissReRules from './pages/SwissReRules'
 import BotSchedule from './pages/BotSchedule'
+import QuotationDelivery from './pages/QuotationDelivery'
 
 // Rotas no fragmento (#/conversations): a página /portal/cotacao-seguros é um arquivo estático no
 // Cloudflare Pages, e o login e o MFA já foram conferidos antes de montar o app (main.tsx).
@@ -26,6 +27,7 @@ function AppRoutes() {
         <Route path="/faq" component={FaqManager} />
         <Route path="/rules" component={SwissReRules} />
         <Route path="/bot-schedule" component={BotSchedule} />
+        <Route path="/delivery" component={QuotationDelivery} />
         <Route>
           <Redirect to="/dashboard" />
         </Route>

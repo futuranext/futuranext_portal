@@ -5,6 +5,7 @@ Integra o fluxo de conversação com extração de dados e processamento
 """
 
 import logging
+import os
 from typing import Dict, Optional, Tuple
 from datetime import datetime, timedelta
 
@@ -419,34 +420,41 @@ class BotHandler:
                 except Exception as e:
                     logger.error(f"Erro ao salvar cotação no portal: {str(e)}")
 
-                # Enviar PDF via WhatsApp e verificar retorno do provedor.
-                pdf_enviado = False
-                if self.ultramsg_api and pdf_path:
-                    try:
-                        caption = f"Sua cotação {cotacao_id} foi gerada com sucesso!"
-                        resposta_documento = self.ultramsg_api.send_document(
-                            phone, pdf_path, caption
-                        )
-                        if isinstance(resposta_documento, dict):
-                            pdf_enviado = bool(
-                                resposta_documento.get("messageId")
-                                or resposta_documento.get("zaapId")
-                                or resposta_documento.get("sent") is True
+                # Enviar os PDFs escolhidos em "Envio da cotação" (portal) e verificar o retorno.
+                arquivos = self._arquivos_da_cotacao(cotacao_id, pdf_path, data) if pdf_path else []
+                enviados = 0
+                if self.ultramsg_api:
+                    for indice, arquivo in enumerate(arquivos):
+                        try:
+                            caption = f"Sua cotação {cotacao_id} foi gerada com sucesso!" if indice == 0 else ""
+                            resposta_documento = self.ultramsg_api.send_document(
+                                phone, arquivo, caption
                             )
-                        else:
-                            pdf_enviado = resposta_documento is True
-                    except Exception:
-                        logger.exception(
-                            "Falha ao enviar PDF da cotação %s para %s",
-                            cotacao_id, phone
-                        )
+                            if isinstance(resposta_documento, dict):
+                                aceito = bool(
+                                    resposta_documento.get("messageId")
+                                    or resposta_documento.get("zaapId")
+                                    or resposta_documento.get("sent") is True
+                                )
+                            else:
+                                aceito = resposta_documento is True
+                            enviados += 1 if aceito else 0
+                        except Exception:
+                            logger.exception(
+                                "Falha ao enviar PDF da cotação %s para %s",
+                                cotacao_id, phone
+                            )
+                pdf_enviado = bool(arquivos) and enviados == len(arquivos)
 
-                mensagem_documento = (
-                    "O documento PDF foi aceito para envio pelo WhatsApp."
-                    if pdf_enviado else
-                    "O PDF foi gerado, mas não foi possível confirmar o envio "
-                    "pelo WhatsApp. Nossa equipe poderá encaminhá-lo."
-                )
+                if pdf_enviado and len(arquivos) > 1:
+                    mensagem_documento = "Os documentos PDF foram aceitos para envio pelo WhatsApp."
+                elif pdf_enviado:
+                    mensagem_documento = "O documento PDF foi aceito para envio pelo WhatsApp."
+                else:
+                    mensagem_documento = (
+                        "O PDF foi gerado, mas não foi possível confirmar o envio "
+                        "pelo WhatsApp. Nossa equipe poderá encaminhá-lo."
+                    )
 
                 success_message = (
                     f"*Cotação #{cotacao_id} concluída com sucesso!*\n\n"
@@ -583,6 +591,46 @@ class BotHandler:
                 "response": error_message,
                 "should_reply": True
             }
+
+    def _arquivos_da_cotacao(self, cotacao_id, pdf_path: str, data: Dict) -> list:
+        """PDFs para o cliente conforme "Envio da cotação" no portal: o da SwissRe, o modelo da
+        corretora ou os dois. Sem o modelo (erro ou template ausente), vai o PDF da SwissRe."""
+        opcoes = {"send_swissre_pdf": True, "send_template": False}
+        obter = getattr(self.db_manager, "quotation_delivery", None)
+        if obter:
+            try:
+                opcoes = obter() or opcoes
+            except Exception:
+                logger.exception("Opções de envio indisponíveis; segue só o PDF da SwissRe")
+        arquivos = []
+        if opcoes.get("send_template"):
+            modelo = self._gerar_modelo(cotacao_id, pdf_path, data, opcoes)
+            if modelo:
+                arquivos.append(modelo)
+        if opcoes.get("send_swissre_pdf", True) or not arquivos:
+            arquivos.insert(0, pdf_path)
+        return arquivos
+
+    def _gerar_modelo(self, cotacao_id, pdf_path: str, data: Dict, opcoes: Dict) -> Optional[str]:
+        """Preenche o template do portal com os valores do PDF da SwissRe e grava o PDF gerado."""
+        from .quote_template import TemplateError, render_quotation
+        try:
+            template = self.db_manager.quotation_template() if self.db_manager else None
+            if not template:
+                raise TemplateError("nenhum template enviado no portal")
+            with open(pdf_path, "rb") as handle:
+                swissre = handle.read()
+            nome, conteudo = render_quotation(swissre, template, (data or {}).get("nome_animal", ""), opcoes)
+            caminho = os.path.join(os.path.dirname(pdf_path), nome)
+            with open(caminho, "wb") as handle:
+                handle.write(conteudo)
+            self.db_manager.save_document(f"{cotacao_id}_modelo", nome, conteudo)
+            logger.info("Cotação %s: modelo da corretora gerado (%s KB)", cotacao_id, len(conteudo) // 1024)
+            return caminho
+        except Exception as error:
+            logger.warning("Cotação %s: modelo da corretora não gerado (%s); segue o PDF da SwissRe",
+                           cotacao_id, error)
+            return None
 
     def _send_response(self, phone: str, message: str):
         """Envia resposta via UltraMsg"""

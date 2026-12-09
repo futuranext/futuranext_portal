@@ -27,7 +27,7 @@ APP_PASSWORD = 'cotacao-app-test-password-0123456789'
 SERVICE_TOKEN = 'cotacao-service-token-for-tests-only-0123'
 WEBHOOK_SECRET = 'whsec_cotacao-webhook-secret-for-tests'
 INSTANCE = '11111111-2222-4333-8444-555555555555'
-TABLES = ('inbound_events', 'bot_sessions', 'settings', 'faq_topics', 'attendance_modes', 'quotation_pdfs',
+TABLES = ('quotation_template', 'inbound_events', 'bot_sessions', 'settings', 'faq_topics', 'attendance_modes', 'quotation_pdfs',
           'quotations', 'handoff_events', 'messages')
 
 os.environ.setdefault('COTACAO_DOWNLOAD_DIR', str(ROOT / '.pytest_cache' / 'downloads'))

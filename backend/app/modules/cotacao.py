@@ -8,11 +8,13 @@ Perfis: qualquer usuário com a ferramenta atende conversas (agente); configurar
 bot e regras SwissRe exige `cliente_admin` (o antigo perfil admin do portal Equinos).
 """
 
+from functools import partial
 from typing import Annotated, Any
 from uuid import UUID
 
 import httpx
 from fastapi import APIRouter, Body, HTTPException, Path, Request
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import Response
 from pydantic import BaseModel
 
@@ -22,6 +24,8 @@ from .access import require_tool
 
 SLUG = "cotacao-seguros"
 UNAVAILABLE = "O portal de cotações está indisponível. Tente novamente em instantes."
+DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+TEMPLATE_LIMIT = 10 * 1024 * 1024
 router = APIRouter(prefix=f"/api/v1/tenants/{{tenant_id}}/tools/{SLUG}", tags=["Cotação de Seguros"])
 
 Phone = Annotated[str, Path(pattern=r"^[0-9]{10,15}$")]
@@ -39,8 +43,10 @@ class CotacaoService:
     def request(
         self, method: str, tenant_id: UUID, path: str, *, identity, admin: bool,
         body: dict[str, Any] | None = None, timeout: float = 20, binary: bool = False,
+        content: bytes | None = None, extra_headers: dict[str, str] | None = None,
     ) -> Any:
         headers = {
+            **(extra_headers or {}),
             "Authorization": f"Bearer {self._token}",
             "X-Actor-Id": str(identity.user_id),
             "X-Actor-Role": "admin" if admin else "agent",
@@ -50,11 +56,11 @@ class CotacaoService:
         try:
             response = self._client.request(
                 method, f"{self._base}/service/v1/tenants/{tenant_id}/cotacao{path}",
-                json=body, headers=headers, timeout=timeout, follow_redirects=False,
+                json=body, content=content, headers=headers, timeout=timeout, follow_redirects=False,
             )
         except httpx.RequestError:
             raise HTTPException(503, UNAVAILABLE) from None
-        if response.status_code in {403, 404, 409, 422}:
+        if response.status_code in {403, 404, 409, 413, 422}:
             raise HTTPException(response.status_code, _message(response))
         if not response.is_success:
             raise HTTPException(503, UNAVAILABLE)
@@ -248,4 +254,52 @@ def save_swissre_rules(
 ):
     return forward(
         request, tenant_id, identity, database, "PUT", "/swissre/rules", write=True, body=body,
+    )
+
+
+@router.get("/delivery")
+def delivery(tenant_id: UUID, request: Request, identity: CurrentUser, database: Data):
+    return forward(request, tenant_id, identity, database, "GET", "/delivery")
+
+
+@router.put("/delivery")
+def save_delivery(
+    tenant_id: UUID, body: JsonBody, request: Request, identity: CurrentUser, database: Data,
+):
+    return forward(request, tenant_id, identity, database, "PUT", "/delivery", write=True, body=body)
+
+
+@router.get("/delivery/template", response_class=Response)
+def delivery_template(
+    tenant_id: UUID, request: Request, identity: CurrentUser, database: Data,
+) -> Response:
+    admin = authorize(database, identity, tenant_id)
+    content = service(request).request(
+        "GET", tenant_id, "/delivery/template", identity=identity, admin=admin, binary=True,
+        timeout=30,
+    )
+    return Response(
+        content, media_type=DOCX,
+        headers={"Content-Disposition": 'attachment; filename="modelo-cotacao.docx"'},
+    )
+
+
+@router.put("/delivery/template")
+async def save_delivery_template(
+    tenant_id: UUID, request: Request, identity: CurrentUser, database: Data,
+):
+    """Template Word enviado como o próprio arquivo (corpo binário), com o nome em X-Filename."""
+    content = await request.body()
+    if not content:
+        raise HTTPException(422, "Envie um arquivo Word (.docx).")
+    if len(content) > TEMPLATE_LIMIT:
+        raise HTTPException(413, "Envie um arquivo Word (.docx) de até 10 MB.")
+    filename = request.headers.get("x-filename", "")[:600]
+    admin = await run_in_threadpool(authorize, database, identity, tenant_id, write=True)
+    return await run_in_threadpool(
+        partial(
+            service(request).request, "PUT", tenant_id, "/delivery/template", identity=identity,
+            admin=admin, content=content, timeout=60,
+            extra_headers={"Content-Type": DOCX, "X-Filename": filename},
+        )
     )

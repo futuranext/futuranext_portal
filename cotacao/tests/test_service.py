@@ -202,3 +202,57 @@ def test_complete_quotation_uses_collected_data(client, whatsapp):
     assert 'Cotação finalizada' in whatsapp.sent[-1][1]
     [quote] = client.get(f'{client.base}/quotations').json()
     assert quote['completed_by'] == 'human' and quote['agent_email'] == 'agente@example.test'
+
+
+def test_delivery_options_and_template_are_managed_by_admin(client):
+    from urllib.parse import quote
+
+    from test_quote_template import docx
+    base, admin = client.base, {'X-Actor-Role': 'admin'}
+    current = client.get(f'{base}/delivery').json()
+    assert (current['send_swissre_pdf'], current['send_template'], current['template']) == (True, False, None)
+    assert (current['iof_percent'], current['installments']) == (7.38, 6)
+    assert {'NUMERO_COTACAO', 'OPCAO1_TOTAL', 'OPCAO2_PARCELA'} <= {field['name'] for field in current['fields']}
+
+    options = {'send_swissre_pdf': False, 'send_template': True, 'iof_percent': 7.38, 'installments': 6}
+    template = docx(['Nº {{NUMERO_COTACAO}}', ' {{XYZ}}'])
+    assert client.put(f'{base}/delivery', json=options).status_code == 403
+    assert client.put(f'{base}/delivery/template', content=template, headers={'X-Filename': 'a.docx'}).status_code == 403
+    missing = client.put(f'{base}/delivery', json=options, headers=admin)
+    assert missing.status_code == 422 and 'template' in missing.json()['detail']
+    nothing = client.put(f'{base}/delivery', json={**options, 'send_template': False}, headers=admin)
+    assert nothing.status_code == 422 and 'ao menos um' in nothing.json()['detail']
+    for body, name in ((b'nao e word', 'a.docx'), (template, 'a.pdf'), (b'', 'a.docx')):
+        assert client.put(f'{base}/delivery/template', content=body,
+                          headers={**admin, 'X-Filename': name}).status_code == 422, name
+
+    saved = client.put(f'{base}/delivery/template', content=template,
+                       headers={**admin, 'X-Filename': quote('C:\\Modelos\\Cotação Equinos.docx')}).json()
+    assert saved['template']['filename'] == 'Cotação Equinos.docx' and saved['template']['size'] == len(template)
+    assert saved['template']['tags'] == ['NUMERO_COTACAO', 'XYZ'] and saved['template']['unknown_tags'] == ['XYZ']
+    assert saved['template']['updated_by'] == 'agente@example.test'
+    updated = client.put(f'{base}/delivery', json={**options, 'iof_percent': 7.5, 'installments': 10}, headers=admin)
+    assert (updated.json()['send_template'], updated.json()['installments']) == (True, 10)
+    assert client.store.setting('quotation_delivery') == {**options, 'iof_percent': 7.5, 'installments': 10}
+    download = client.get(f'{base}/delivery/template')
+    assert download.content == template and download.headers['content-type'].startswith('application/vnd.openxml')
+
+    # O PDF do modelo gerado pelo bot aparece ao lado do PDF da SwissRe na conversa.
+    client.store.add_quotation(PHONE, {'nome_animal': 'Alaia'}, pdf_path='x', status='completed',
+                               completed_by='bot', cotacao_id='026401135081')
+    client.store.save_pdf('026401135081', 'Cotacao_026401135081.pdf', b'%PDF-1.4 swissre')
+    client.store.save_pdf('026401135081_modelo', 'COTAÇÃO SWISS RE 026401135081 - ANIMAL ALAIA.pdf', b'%PDF-1.4 modelo')
+    files = client.get(f'{base}/conversations/{PHONE}').json()['files']
+    assert [item['cotacao_id'] for item in files] == ['026401135081', '026401135081_modelo']
+    assert client.get(f'{base}/quotations/026401135081_modelo/pdf').content == b'%PDF-1.4 modelo'
+
+
+def test_bot_reads_delivery_and_template_from_database(client):
+    from app.worker import BotStorage
+    from test_quote_template import docx
+    storage = BotStorage(client.store)
+    assert storage.quotation_delivery()['send_template'] is False and storage.quotation_template() is None
+    client.store.save_template('modelo.docx', docx(['{{NUMERO_COTACAO}}']), user_email='admin@example.test')
+    assert storage.quotation_template().startswith(b'PK')
+    storage.save_document('026401135081_modelo', 'modelo.pdf', b'%PDF-1.4 x')
+    assert bytes(client.store.pdf('026401135081_modelo')['content']) == b'%PDF-1.4 x'

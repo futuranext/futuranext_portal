@@ -32,7 +32,7 @@ cotacao-api e bot ── papel cotacao_app ──► Supabase (schema privado co
 
 | Parte | Onde fica |
 | --- | --- |
-| Telas React (Dashboard, Conversas, Cotações, Regras SwissRe, FAQ, Horário do bot) | `frontend/apps/cotacao/`, compiladas por `npm run build` em `dist/portal/cotacao-seguros.html` e `dist/platform/cotacao.{js,css}` |
+| Telas React (Dashboard, Conversas, Cotações, Regras SwissRe, Envio da cotação, FAQ, Horário do bot) | `frontend/apps/cotacao/`, compiladas por `npm run build` em `dist/portal/cotacao-seguros.html` e `dist/platform/cotacao.{js,css}` |
 | API do portal (licença, MFA, perfil) | `backend/app/modules/cotacao.py`, rotas `/api/v1/tenants/{id}/tools/cotacao-seguros/...` |
 | Serviço interno e webhook | `cotacao/backend/app/service.py` |
 | Bot (fluxo, OpenAI, SwissRe) | Em uso: `C:\RPA\RPA_Cotacao_de_Seguro_V1.0` (`main.py`, `app/futuranext/`, `app/bot/`). Reserva no Droplet: `cotacao/backend/app/worker.py` (desligado) |
@@ -265,6 +265,27 @@ cd /opt/futuranext/futuranext_portal
 
 ✅ Duas linhas `{"lidos": ...}` e uma `{"no_postgresql": ...}` com totais iguais ou maiores que os lidos. A leitura dos 269 PDFs do Atlas pode levar alguns minutos.
 
+## Envio da cotação: PDF da SwissRe e modelo da corretora (09/12/2026)
+
+Na tela **Envio da cotação** do portal (`#/delivery`), a corretora escolhe o que o cliente recebe pelo WhatsApp quando a cotação fica pronta:
+
+- **PDF da SwissRe**: o documento oficial da seguradora, como antes;
+- **Cotação no modelo da corretora**: o template Word da Equinos preenchido com os valores da SwissRe;
+- os dois. Se o modelo não puder ser gerado (template ausente, PDF fora do padrão, Word indisponível ou PDF acima de 512 KB), o bot envia o PDF da SwissRe, para o cliente não ficar sem a cotação.
+
+Regras de cálculo (corretora, 09/12/2026), com IOF e parcelas editáveis na mesma tela:
+
+| Campo | Regra | Exemplo (cotação 026401135081) |
+| --- | --- | --- |
+| Opção 1 | Prêmio da cobertura Básica (vida) + IOF de 7,38% | 2.303,00 × 1,0738 = **2.472,96**, 6x 412,16 |
+| Opção 2 | Prêmio total da cotação SwissRe (todas as coberturas) | **3.193,91**, 6x 532,32 |
+
+- **Template:** um `.docx` por empresa em `cotacao.quotation_template` (até 10 MB; migração `0021_cotacao_template`). Quem administra baixa, edita no Word e envia a nova versão na mesma tela. Os marcadores são `{{NUMERO_COTACAO}}`, `{{NOME_ANIMAL}}`, `{{BASICA_LMI}}`, `{{BASICA_FRANQUIA}}`, `{{OPCAO1_TOTAL}}`, `{{OPCAO1_PARCELA}}`, `{{OPCAO2_TOTAL}}`, `{{OPCAO2_PARCELA}}`, `{{PARCELAS}}` e os demais listados na tela. Marcador desconhecido sai em branco e aparece como aviso.
+- **Opções:** `cotacao.settings`, chave `quotation_delivery` (`send_swissre_pdf`, `send_template`, `iof_percent`, `installments`). Padrão: só o PDF da SwissRe.
+- **Como o bot preenche:** `app/bot/quote_template.py` (mesmo arquivo no serviço e no bot local) lê o PDF da SwissRe com `pypdf` (número, datas, coberturas com limite, prêmio e franquia/POS, IOF e prêmio total), troca os marcadores no XML do Word (mesmo quando o Word divide o marcador em vários trechos) e converte em PDF com o **Microsoft Word** do computador do bot (`pywin32`, um documento por vez, cerca de 10 s). O PDF gerado fica em `cotacao.quotation_pdfs` como `<cotação>_modelo` e aparece na conversa ao lado do PDF da SwissRe.
+- **Limites:** o WhatsApp FuturaNext aceita PDF de até 512 KB. O modelo atual gera cerca de 340 KB. Se a corretora trocar as imagens, use **Arquivo › Compactar imagens** no Word. O Caddy aceita até 11 MB só em `PUT .../cotacao-seguros/delivery/template`; o resto continua com 1 MB.
+- **Bot no Droplet (reserva):** o contêiner Linux não tem Word. Com o bot lá, o modelo não é gerado e vai só o PDF da SwissRe.
+
 ## Operação
 
 - **Logs:** o bot escreve no terminal do computador da Equinos; `docker logs --tail 80 futuranext-cotacao-api-1` mostra o portal e o webhook. Telefones e textos não vão para o log da API.
@@ -289,5 +310,6 @@ cd /opt/futuranext/futuranext_portal
 | "Este cliente pediu para não receber mensagens" | O contato respondeu SAIR, PARAR ou STOP (opt-out do WhatsApp FuturaNext) |
 | Etiquetas não aparecem | Número precisa ser WhatsApp **Business**. Confira o C6 (`DATABASE_SAVE_DATA_LABELS`) e `docker logs --tail 80 futuranext-whatsapp-worker-1` |
 | Etiqueta aplicada antes de 30/11/2026 (18h) não aparece | Até o commit desta correção, a Evolution descartava os eventos de etiqueta quando chegavam junto com atualizações de status (`DATABASE_SAVE_MESSAGE_UPDATE` do `.env` da imagem). No celular, edite a etiqueta (ex.: troque a cor) e retire e aplique de novo na conversa |
+| Cliente recebe só o PDF da SwissRe com o modelo ligado | Log do bot: "modelo da corretora não gerado (motivo)". Template enviado em **Envio da cotação**, Word instalado no computador do bot e PDF até 512 KB |
 | PDF não chega ao cliente | `kind = 'document'` em `whatsapp.messages` com `status`/`error_code`. Limite de 512 KB por PDF |
 | `password authentication failed for user "cotacao_app"` | Repita o último comando do C5 e recrie a cotação |

@@ -90,6 +90,12 @@ class RequestSizeLimit:
             and path.endswith(("/tools/cotacao-seguros/swissre/rules", "/tools/cotacao-seguros/bot/schedule"))
         ):
             limit = 512 * 1024
+        elif (
+            scope["method"] == "PUT"
+            and path.startswith("/api/v1/tenants/")
+            and path.endswith("/tools/cotacao-seguros/delivery/template")
+        ):
+            limit = 10 * 1024 * 1024
         total = 0
 
         async def receive_limited():
