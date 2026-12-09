@@ -136,3 +136,32 @@ def test_replies_have_no_asterisks() -> None:
         "Agendado para terça-feira às 13:30 com Jefferson.\n\nAté lá!"
     assert personal("Olá, ! Tudo bem?", "") == "Olá! Tudo bem?"
     assert personal("Olá, Ana!", "Ana") == "Olá, Ana!"
+
+
+def test_conversation_settings_texts_reach_the_assistant() -> None:
+    from uuid import uuid4
+
+    from app.modules.agenda_models import Conversation
+    from app.modules.barber_bot.prompt import system_prompt
+    from app.modules.barber_bot.tools import Turn
+
+    rules = Conversation(greeting="Olá, sou atendente virtual da Barbearia Stylus!",
+                         confirmation="Agendamento realizado com sucesso!", handoff="Teste encaminhamento",
+                         faq="Aceitamos Pix.", minimum_notice_minutes=10)
+    flow = {"assistente": {"boas_vindas": "Boas-vindas do fluxo"}, "mensagens": {"transferencia": "Do fluxo"}}
+    now = datetime(2026, 12, 9, 15, tzinfo=UTC)
+
+    def prompt(contact: dict) -> str:
+        turn = Turn(tenant_id=uuid4(), phone="5511999999999", number=1, now=now, flow=flow,
+                    catalog={"services": [], "offerings": [], "professionals": [], "hours": [], "rules": rules},
+                    contact=contact, open_store=lambda: None)
+        return system_prompt(turn, "Barbearia Stylus")
+
+    first = prompt({"turns": 0})
+    assert "Saudação: Olá, sou atendente virtual da Barbearia Stylus!" in first
+    assert "Boas-vindas do fluxo" not in first and "Início de conversa" in first
+    assert "Agendamento realizado com sucesso!" in first and "Aceitamos Pix." in first
+    assert "Transferência: Teste encaminhamento" in first
+    # Voltou depois de um dia: cumprimenta de novo; mensagem recente: não repete.
+    assert "Início de conversa" in prompt({"turns": 4, "last_inbound_at": now - timedelta(days=1)})
+    assert "não repita a saudação" in prompt({"turns": 4, "last_inbound_at": now - timedelta(minutes=5)})

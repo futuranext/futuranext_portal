@@ -199,9 +199,9 @@ def test_booking_needs_a_later_yes_and_cancelling_asks_the_d5_question(bot: Bot)
     assert "espere o cliente responder" in results[4]["erro"]
     assert slots(bot) == []
     assert bot.sent[-1]["phone"] == PHONE and "Posso confirmar" in bot.sent[-1]["message"]
-    # Primeiro contato: as instruções pedem a saudação; o histórico enviado começa pelo cliente.
+    # Início de conversa: as instruções pedem a saudação; o histórico enviado começa pelo cliente.
     first = bot.llm.seen[0]
-    assert "Primeiro contato" in first[0]["content"] and first[1]["role"] == "user"
+    assert "Início de conversa" in first[0]["content"] and first[1]["role"] == "user"
 
     # Turno 2: "sim" confirma e grava os dois serviços em sequência.
     bot.llm.steps = [call("confirmar_acao"), say("Agendado! Até amanhã.")]

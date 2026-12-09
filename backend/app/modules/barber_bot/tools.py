@@ -547,7 +547,10 @@ class Toolbox:
             for slot in group["slots"]:
                 agenda.update_slot(slot["slot_id"], "cancelled", slot["starts_at"], slot["ends_at"])
         details = self._describe(group["slots"])
-        return {"ok": True, "cancelado": details}
+        result: dict[str, Any] = {"ok": True, "cancelado": details}
+        if text := shop_text(self.turn, "cancellation"):
+            result["mensagem_cancelamento"] = text
+        return result
 
     def _book(self, pending: dict[str, Any]) -> dict[str, Any]:
         booking_id = UUID(pending["id"])
@@ -594,8 +597,11 @@ class Toolbox:
                 store.link_booking(saved["id"], self.turn.phone, booking_id, position)
                 cursor = finish
         self.turn.booked.append(str(booking_id))
-        return {"ok": True, "confirmado": pending.get("resumo"),
-                "modelo_mensagem": self._step_message("pos_confirmacao")}
+        result = {"ok": True, "confirmado": pending.get("resumo"),
+                  "modelo_mensagem": self._step_message("pos_confirmacao")}
+        if text := shop_text(self.turn, "confirmation"):
+            result["mensagem_confirmacao"] = text
+        return result
 
     # --- Equipe --------------------------------------------------------------------------------------
 
@@ -606,9 +612,18 @@ class Toolbox:
         with self.turn.open_store() as store:
             store.update_contact(self.turn.phone, mode="human", mode_reason=reason,
                                  mode_changed_at=self.turn.now, state=self.turn.state)
-        message = (self.turn.flow.get("mensagens") or {}).get("transferencia") or ""
+        message = shop_text(self.turn, "handoff") or (self.turn.flow.get("mensagens") or {}).get("transferencia") or ""
         return {"ok": True, "mensagem": message,
                 "instrucao": "Envie a mensagem de transferência. A equipe continua a conversa."}
+
+
+def shop_text(turn: Turn, key: str) -> str:
+    """Texto da aba Configuração de conversa (saudação, confirmação, cancelamento, encaminhamento, FAQ).
+
+    Preenchido, vale no lugar do texto equivalente do fluxo; vazio, o fluxo continua valendo.
+    """
+    rules = (turn.catalog or {}).get("rules")
+    return str(getattr(rules, key, "") or "").strip()
 
 
 def render(template: str, values: dict[str, str]) -> str:

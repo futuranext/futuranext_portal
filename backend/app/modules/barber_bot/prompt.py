@@ -4,7 +4,10 @@ import re
 from datetime import timedelta
 
 from ..agenda_models import AGENDA_TZ
-from .tools import WEEKDAYS, Turn, capabilities_of, minutes, money, render
+from .tools import WEEKDAYS, Turn, capabilities_of, minutes, money, render, shop_text
+
+# Depois de tanto tempo sem mensagem do cliente, a conversa recomeça com a saudação.
+NEW_CONVERSATION = timedelta(hours=6)
 
 EMOJIS = {
     "nenhum": "Não use emojis.",
@@ -20,15 +23,25 @@ def fixed_values(turn: Turn, company: str) -> dict[str, str]:
         "empresa.nome": company,
         "cliente.nome": turn.contact.get("name") or "",
         "reserva.minutos": str((flow.get("regras") or {}).get("reserva_temporaria_minutos") or 5),
-        "mensagens.transferencia": (flow.get("mensagens") or {}).get("transferencia") or "",
+        "mensagens.transferencia": (shop_text(turn, "handoff")
+                                    or (flow.get("mensagens") or {}).get("transferencia") or ""),
     }
     values["assistente.nome"] = render(assistant.get("nome") or "Assistente", values)
-    welcome = render(assistant.get("boas_vindas") or "", values)
+    welcome = render(shop_text(turn, "greeting") or assistant.get("boas_vindas") or "", values)
     if not turn.contact.get("name"):
         # Sem nome ainda: "Olá, !" vira "Olá!".
         welcome = re.sub(r"\s*,\s*([!?.])", r"\1", welcome)
     values["assistente.boas_vindas"] = welcome
     return values
+
+
+def starts_conversation(turn: Turn) -> bool:
+    """Primeiro contato ou cliente voltando depois de um intervalo longo."""
+    contact = turn.contact
+    if not contact.get("turns"):
+        return True
+    previous = contact.get("last_inbound_at")
+    return previous is None or turn.now - previous >= NEW_CONVERSATION
 
 
 def _lines(items: list[str]) -> str:
@@ -83,6 +96,8 @@ def system_prompt(turn: Turn, company: str) -> str:
     intents = [f"{item.get('descricao')} → etapa {item.get('etapa')} (ex.: {'; '.join(item.get('exemplos') or [])})"
                for item in flow.get("intencoes") or []]
     faq = [f"P: {item.get('pergunta')}\n  R: {item.get('resposta')}" for item in flow.get("faq") or []]
+    if shop_faq := shop_text(turn, "faq"):
+        faq.append(shop_faq)
     handoff = (flow.get("transferencia_humana") or {}).get("gatilhos") or []
 
     offers = []
@@ -116,8 +131,8 @@ Próximos dias:
 {_lines(calendar)}
 
 CLIENTE: {contact.get('name') or 'nome ainda não informado'} (WhatsApp {turn.phone}).
-{'Primeiro contato: cumprimente com a mensagem de boas-vindas.' if not contact.get('turns') else 'Conversa em andamento: não repita a saudação.'}
-Boas-vindas: {values['assistente.boas_vindas']}
+{'Início de conversa: comece a resposta com a saudação abaixo (pode adaptar levemente) e depois responda ao que o cliente pediu.' if starts_conversation(turn) else 'Conversa em andamento: não repita a saudação.'}
+Saudação: {values['assistente.boas_vindas']}
 Ação pendente: {pending_text}
 
 SERVIÇOS (use os códigos nas ferramentas):
@@ -154,7 +169,9 @@ TRANSFERIR PARA A EQUIPE (transferir_atendimento_humano) quando:
 - Você não entender o cliente {rules.get('falhas_antes_de_transferir', 2)} vezes seguidas.
 
 MENSAGENS PADRÃO:
-- Transferência: {messages.get('transferencia') or ''}
+- Transferência: {values['mensagens.transferencia']}
+- Agendamento confirmado (depois de confirmar_acao de um agendamento, junto com data, horário, barbeiro e valor): {shop_text(turn, 'confirmation') or '-'}
+- Cancelamento concluído (depois de cancelar): {shop_text(turn, 'cancellation') or '-'}
 - Sem horário: {messages.get('sem_horario') or ''}
 - Reserva expirada: {messages.get('reserva_expirada') or ''}
 - Recusa de oferta: {messages.get('recusa_oferta') or ''}

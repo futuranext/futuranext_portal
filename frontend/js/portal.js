@@ -142,11 +142,20 @@ async function scopedView(target, context, tenant, signal, message = null) {
   }
 
   const selectedTool = new URLSearchParams(location.search).get('ferramenta');
-  const [products, offers, plan] = await Promise.all([
+  const [allProducts, allOffers, plan] = await Promise.all([
     api(`${base}/products`, {signal}),
     view === 'products' && !selectedTool ? api(`${base}/offers`, {signal}) : [],
     selectedTool ? null : api(`${base}/plan`, {signal}).catch(() => null),
   ]);
+  // O Barber Manager já inclui o WhatsApp (só a leitura do QR Code, na aba WhatsApp dele):
+  // a ferramenta WhatsApp avulsa, com webhook e chaves de API, não aparece para essas empresas.
+  const withBarber = allProducts.some(({slug}) => slug === 'barbearia');
+  const products = withBarber ? allProducts.filter(({slug}) => slug !== 'whatsapp') : allProducts;
+  const offers = withBarber ? allOffers.filter(({slug}) => slug !== 'whatsapp') : allOffers;
+  if (withBarber && selectedTool === 'whatsapp') {
+    location.replace(`${toolsPage}?ferramenta=barbearia#whatsapp`);
+    return;
+  }
   const banner = plan ? planNotice(plan) : null;
   const refresh = (text) => scopedView(target, context, tenant, signal, text);
   if (signal.aborted) return;

@@ -453,7 +453,7 @@ function catalogView(model, canEdit, save) {
   ];
 }
 
-function conversationView(config, canEdit, save) {
+function conversationView(config, canEdit, save, withBot = false) {
   const messages = [
     ['greeting', 'Saudação'], ['confirmation', 'Confirmação'], ['cancellation', 'Cancelamento'],
     ['handoff', 'Encaminhamento à equipe'], ['faq', 'Perguntas frequentes'],
@@ -463,7 +463,9 @@ function conversationView(config, canEdit, save) {
     ['booking_horizon_days', 'Período máximo para agendar (dias)', 1, 365],
     ['cancellation_notice_minutes', 'Antecedência para cancelamento automático futuro (min)', 0, 10080],
   ];
-  const intro = muted('Os textos serão usados na futura integração do chatbot. Use apenas informações gerais do estabelecimento.');
+  const intro = muted(withBot
+    ? 'O atendente do WhatsApp usa estes textos e regras. Um texto preenchido aqui vale no lugar do equivalente no Fluxo de conversação; vazio, vale o do fluxo. Use apenas informações gerais do estabelecimento.'
+    : 'Os textos serão usados na futura integração do chatbot. Use apenas informações gerais do estabelecimento.');
   const details = canEdit ? actionForm([
     ...messages.map(([key, label]) => field(label, element('textarea', {name: key, rows: 3, maxlength: key === 'faq' ? 2000 : 600}, config[key]))),
     element('div', {class: 'form-grid'}, numbers.map(([key, label, min, max]) => inputField(label, key, {
@@ -485,7 +487,8 @@ export async function renderAgenda(target, {tenant, tool, signal, canEdit}) {
   if (signal?.aborted) return;
 
   // O link de aceite do WhatsApp (#aceite=...) abre direto a aba de conexão.
-  let selected = tool.slug === 'barbearia' && location.hash.startsWith('#aceite=') ? 'whatsapp' : 'agenda';
+  let selected = tool.slug === 'barbearia' && (location.hash.startsWith('#aceite=') || location.hash === '#whatsapp')
+    ? 'whatsapp' : 'agenda';
   let revision = 0;
   const today = todayLocal();
   const view = {
@@ -589,7 +592,7 @@ export async function renderAgenda(target, {tenant, tool, signal, canEdit}) {
       return;
     }
     const sections = selected === 'catalog' ? catalogView(model, canEdit, save)
-      : selected === 'conversation' ? conversationView(model.conversation, canEdit, save)
+      : selected === 'conversation' ? conversationView(model.conversation, canEdit, save, tool.slug === 'barbearia')
         : scheduleView(model, canEdit, load, save, view, draw);
     content.replaceChildren(...sections.filter(Boolean));
   }

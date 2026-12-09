@@ -315,6 +315,12 @@ As capacidades seguem o fluxo: sem `confirmar_agendamento` em nenhuma etapa, o b
 - **Texto simples:** as respostas saem sem asteriscos (a IA é instruída e o texto é limpo antes do envio). A IA prepara o resumo assim que o cliente escolhe o horário, sem pedir confirmação duas vezes.
 - **Agenda:** quadro do dia com uma coluna por barbeiro (ocupação do dia, cores por situação, fora do expediente hachurado, linha do horário atual), navegação por dia, filtro por barbeiro (vale também para a lista) e botão **Atualizar agenda**. A tela se atualiza sozinha a cada minuto quando nenhum formulário está aberto.
 
+## 13.4 Configuração de conversa e WhatsApp incluso (09/12/2026)
+
+- **Configuração de conversa vale para o atendente:** os textos dessa aba (saudação, confirmação, cancelamento, encaminhamento à equipe, perguntas frequentes) entram nas instruções da IA. Preenchido, cada texto vale no lugar do equivalente do Fluxo de conversação (saudação → `assistente.boas_vindas`, encaminhamento → `mensagens.transferencia`); a FAQ é somada à do fluxo. Vazio, vale o fluxo. Os números (antecedência, período máximo, antecedência de cancelamento) já eram usados.
+- **Saudação em conversa nova:** a IA cumprimenta no primeiro contato e também quando o cliente volta depois de 6 horas sem mensagem.
+- **WhatsApp incluso:** empresas com Barber Manager não veem a ferramenta WhatsApp avulsa (webhook e chaves de API) nem a oferta dela; o link `?ferramenta=whatsapp` leva à aba WhatsApp do Barber Manager, que mostra só a conexão pelo QR Code. A API da ferramenta avulsa continua existindo para quem a contrata sozinha.
+
 ## 14. Decisões (08/12/2026)
 
 | # | Pergunta | Decisão |
