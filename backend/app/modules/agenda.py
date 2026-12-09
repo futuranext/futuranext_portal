@@ -24,6 +24,7 @@ from .agenda_models import (
     Hours,
     HoursCreate,
     HoursInput,
+    Occupancy,
     Offering,
     OfferingInput,
     Professional,
@@ -32,6 +33,7 @@ from .agenda_models import (
     ServiceInput,
     Slot,
     Snapshot,
+    report_range,
     week_range,
 )
 from .agenda_repository import AgendaRepository
@@ -79,6 +81,24 @@ def snapshot(
             return agenda.snapshot(first, last)
         except (ValueError, OverflowError) as error:
             raise HTTPException(422, "Escolha um período de 1 a 31 dias.") from error
+
+
+@router.get("/occupancy", response_model=Occupancy)
+def occupancy(
+    tenant_id: UUID,
+    tool_slug: AgendaSlug,
+    identity: CurrentUser,
+    database: Data,
+    begin: Annotated[date | None, Query(alias="from")] = None,
+    finish: Annotated[date | None, Query(alias="to")] = None,
+):
+    """Relatório de ocupação da agenda por dia e profissional (fim do período exclusivo)."""
+    with scoped_agenda(database, identity, tenant_id, tool_slug) as agenda:
+        try:
+            first, last = report_range(begin, finish)
+        except (ValueError, OverflowError) as error:
+            raise HTTPException(422, "Escolha um período de 1 a 366 dias.") from error
+        return agenda.occupancy(first, last)
 
 
 @router.post("/professionals", response_model=Professional, status_code=201)

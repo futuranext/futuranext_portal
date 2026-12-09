@@ -497,7 +497,7 @@ export async function renderAgenda(target, {tenant, tool, signal, canEdit}) {
   };
   const content = element('div', {class: 'stack'});
   const feedback = statusMessage();
-  const tabs = [['agenda', 'Agenda'], ['catalog', 'Cadastros'], ['conversation', 'Configuração de conversa']];
+  const tabs = [['agenda', 'Agenda'], ['occupancy', 'Ocupação'], ['catalog', 'Cadastros'], ['conversation', 'Configuração de conversa']];
   if (tool.slug === 'barbearia') {
     tabs.push(['attendance', 'Atendimentos'], ['whatsapp', 'WhatsApp'], ['flow', 'Fluxo de conversação']);
   }
@@ -568,6 +568,17 @@ export async function renderAgenda(target, {tenant, tool, signal, canEdit}) {
         }))
         .catch((error) => {
           if (!scoped.aborted) holder.replaceChildren(notice(error instanceof UserMessage ? error.message : 'Não foi possível carregar o WhatsApp.', true));
+        });
+      return;
+    }
+    if (selected === 'occupancy') {
+      const holder = element('div', {class: 'stack'});
+      content.replaceChildren(holder);
+      const staff = tool.slug === 'barbearia' ? ['Barbeiro', 'barbeiros'] : ['Profissional', 'profissionais'];
+      void import('./occupancy.js')
+        .then(({renderOccupancy}) => renderOccupancy(holder, {base, signal: scoped, professionals: model.professionals, staff}))
+        .catch((error) => {
+          if (!scoped.aborted) holder.replaceChildren(notice(error instanceof UserMessage ? error.message : 'Não foi possível carregar a ocupação.', true));
         });
       return;
     }

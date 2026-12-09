@@ -61,6 +61,18 @@ def same_day_interval(start: datetime, end: datetime) -> tuple[int, time, time] 
     return local_start.weekday(), local_start.time(), local_end.time()
 
 
+def report_range(begin: date | None, finish: date | None) -> tuple[date, date]:
+    """Período do relatório de ocupação: padrão é o mês atual; até 366 dias (fim exclusivo)."""
+    today = datetime.now(AGENDA_TZ).date()
+    first = begin or today.replace(day=1)
+    if finish is None:
+        following = (first.replace(day=28) + timedelta(days=4)).replace(day=1)
+        finish = following if begin is None else first + timedelta(days=31)
+    if not timedelta(days=1) <= finish - first <= timedelta(days=366):
+        raise ValueError("Escolha um período de 1 a 366 dias.")
+    return first, finish
+
+
 def week_range(begin: date | None, finish: date | None) -> tuple[date, date]:
     today = datetime.now(AGENDA_TZ).date()
     first = begin or today - timedelta(days=today.weekday())
@@ -220,3 +232,27 @@ class Snapshot(BaseModel):
     truncated: bool
     metrics: Metrics
     conversation: Conversation
+
+
+class OccupancyRow(BaseModel):
+    """Um barbeiro/profissional em um dia: tempo de expediente, reservado e bloqueado, em minutos."""
+
+    day: date
+    professional_id: UUID
+    open_minutes: int = 0
+    booked_minutes: int = 0
+    blocked_minutes: int = 0
+    appointments: int = 0
+    completed: int = 0
+    no_show: int = 0
+    cancelled: int = 0
+    completed_amount_cents: int = 0
+    expected_amount_cents: int = 0
+
+
+class Occupancy(BaseModel):
+    timezone: Literal["America/Sao_Paulo"] = "America/Sao_Paulo"
+    range_start: date
+    range_end: date
+    professionals: list[Professional]
+    rows: list[OccupancyRow]

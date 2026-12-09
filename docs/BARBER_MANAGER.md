@@ -321,6 +321,14 @@ As capacidades seguem o fluxo: sem `confirmar_agendamento` em nenhuma etapa, o b
 - **Saudação em conversa nova:** a IA cumprimenta no primeiro contato e também quando o cliente volta depois de 6 horas sem mensagem.
 - **WhatsApp incluso:** empresas com Barber Manager não veem a ferramenta WhatsApp avulsa (webhook e chaves de API) nem a oferta dela; o link `?ferramenta=whatsapp` leva à aba WhatsApp do Barber Manager, que mostra só a conexão pelo QR Code. A API da ferramenta avulsa continua existindo para quem a contrata sozinha.
 
+## 13.5 Relatório de ocupação (09/12/2026)
+
+- **Aba Ocupação** na agenda (Barber Manager e clínica): período pronto (semana, mês, mês passado, próximos/últimos 30 dias, últimos 90 dias) ou datas livres até 366 dias, filtro por barbeiro e agrupamento por dia, semana ou mês.
+- **Indicadores:** ocupação (reservado ÷ disponível), atendimentos, concluídos, faltas, cancelados, faturado e previsto; tabelas por período, por barbeiro e por dia da semana, com barra de ocupação.
+- **Cálculo:** disponível = expediente semanal cadastrado (o atual, sem histórico) menos bloqueios; reservado = agendamentos não cancelados, inclusive faltas, contados no dia em que começam.
+- **Exportação:** planilha CSV (separador `;`, abre no Excel em português) com uma linha por dia e barbeiro, e impressão/PDF só do relatório.
+- **API:** `GET /api/v1/tenants/{id}/tools/{barbearia|clinica}/agenda/occupancy?from=AAAA-MM-DD&to=AAAA-MM-DD` (fim exclusivo; padrão é o mês atual), mesma permissão de leitura da agenda.
+
 ## 14. Decisões (08/12/2026)
 
 | # | Pergunta | Decisão |

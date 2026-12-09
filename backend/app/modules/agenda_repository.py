@@ -226,6 +226,59 @@ class AgendaRepository(Repository):
             ends_at=ends_at,
         )
 
+    def occupancy(self, first: date, last: date) -> Record:
+        """Ocupação por dia e profissional. O expediente vem das faixas semanais ativas hoje;
+        reservado = agendamentos não cancelados (inclui faltas), pelo dia de início."""
+        rows = self._rows(
+            f"""WITH days AS (
+                SELECT day::date AS day FROM generate_series(CAST(:first AS date),
+                    CAST(:last AS date) - 1, interval '1 day') AS day
+            ), opened AS (
+                SELECT days.day, hours.professional_id,
+                    sum(extract(epoch FROM hours.closes_at - hours.opens_at) / 60)::int AS open_minutes
+                FROM days JOIN futuranext.agenda_hours hours
+                    ON hours.weekday = extract(isodow FROM days.day)::int - 1
+                WHERE hours.tenant_id = :tenant AND hours.tool_slug = :slug AND hours.active
+                GROUP BY 1, 2
+            ), used AS (
+                SELECT (starts_at AT TIME ZONE 'America/Sao_Paulo')::date AS day, professional_id,
+                    coalesce(sum(extract(epoch FROM ends_at - starts_at) / 60) FILTER (
+                        WHERE kind = 'appointment' AND status <> 'cancelled'), 0)::int AS booked_minutes,
+                    coalesce(sum(extract(epoch FROM ends_at - starts_at) / 60) FILTER (
+                        WHERE status = 'blocked'), 0)::int AS blocked_minutes,
+                    count(*) FILTER (WHERE kind = 'appointment' AND status <> 'cancelled') AS appointments,
+                    count(*) FILTER (WHERE status = 'completed') AS completed,
+                    count(*) FILTER (WHERE status = 'no_show') AS no_show,
+                    count(*) FILTER (WHERE kind = 'appointment' AND status = 'cancelled') AS cancelled,
+                    coalesce(sum(service_price_cents) FILTER (WHERE status = 'completed'), 0)
+                        AS completed_amount_cents,
+                    coalesce(sum(service_price_cents) FILTER (
+                        WHERE status IN ('scheduled', 'confirmed', 'completed')), 0) AS expected_amount_cents
+                FROM futuranext.agenda_slots
+                WHERE {CURRENT_TENANT} AND starts_at >= :begin AND starts_at < :end
+                GROUP BY 1, 2
+            )
+            SELECT day, professional_id, coalesce(open_minutes, 0) AS open_minutes,
+                coalesce(booked_minutes, 0) AS booked_minutes, coalesce(blocked_minutes, 0) AS blocked_minutes,
+                coalesce(appointments, 0) AS appointments, coalesce(completed, 0) AS completed,
+                coalesce(no_show, 0) AS no_show, coalesce(cancelled, 0) AS cancelled,
+                coalesce(completed_amount_cents, 0) AS completed_amount_cents,
+                coalesce(expected_amount_cents, 0) AS expected_amount_cents
+            FROM opened FULL JOIN used USING (day, professional_id)
+            ORDER BY day, professional_id""",
+            **self.scope,
+            first=first,
+            last=last,
+            begin=day_boundary(first),
+            end=day_boundary(last),
+        )
+        return {
+            "range_start": first,
+            "range_end": last,
+            "professionals": self.catalog("professional"),
+            "rows": rows,
+        }
+
     def snapshot(self, first: date, last: date) -> Record:
         begin, end = day_boundary(first), day_boundary(last)
         window = f"{CURRENT_TENANT} AND starts_at < :end AND ends_at > :begin"

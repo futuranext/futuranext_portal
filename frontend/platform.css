@@ -176,3 +176,32 @@ p { overflow-wrap: anywhere; }
 .board-key { padding: .15rem .5rem; border-radius: 999px; font-size: .78rem; border-left: 4px solid; }
 .board-key.free { background: #fff; border: 1px solid var(--border); }
 .board-key.closed { background: #eceeed; border-color: #b8bfbb; }
+
+/* Relatório de ocupação da agenda */
+.report-filters { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
+.report-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: .75rem; }
+.report-tile { display: grid; gap: .2rem; padding: .85rem 1rem; border: 1px solid var(--border); border-radius: 10px; background: var(--paper); }
+.report-tile span { color: var(--muted); font-size: .85rem; font-weight: 600; }
+.report-tile strong { font: 650 1.8rem/1.1 'Outfit', system-ui, sans-serif; color: var(--ink); }
+.report-tile small { color: var(--muted); font-size: .8rem; }
+.report-scroll { overflow-x: auto; }
+.report-table { width: 100%; border-collapse: collapse; font-size: .9rem; font-variant-numeric: tabular-nums; }
+.report-table caption { text-align: left; font-weight: 700; padding-bottom: .5rem; color: var(--ink); }
+.report-table th, .report-table td { padding: .45rem .6rem; border-bottom: 1px solid var(--border); text-align: right; white-space: nowrap; }
+.report-table th:first-child { text-align: left; font-weight: 600; }
+.report-table thead th { color: var(--muted); font-size: .8rem; font-weight: 600; border-bottom-width: 2px; }
+.report-table tbody tr:hover { background: var(--pale-green); }
+.occupancy-cell { display: flex; align-items: center; gap: .5rem; min-width: 170px; }
+.occupancy-bar { flex: 1; height: 10px; border-radius: 4px; background: #e6ece9; overflow: hidden; }
+.occupancy-bar span { display: block; height: 100%; border-radius: 4px; background: var(--green-dark); }
+.occupancy-bar span.over { background: var(--navy); }
+.occupancy-value { min-width: 3.2rem; text-align: right; font-weight: 600; color: var(--ink); }
+
+@media print {
+  body.printing-report * { visibility: hidden; }
+  body.printing-report .print-target, body.printing-report .print-target * { visibility: visible; }
+  body.printing-report .print-target { position: absolute; inset: 0 auto auto 0; width: 100%; border: 0; padding: 0; }
+  body.printing-report .report-scroll { overflow: visible; }
+  body.printing-report .report-table tr { break-inside: avoid; }
+  body.printing-report .occupancy-bar, body.printing-report .occupancy-bar span { print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+}

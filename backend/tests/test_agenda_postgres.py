@@ -312,3 +312,36 @@ def test_agenda_offerings_have_an_independent_catalog(agenda: VerifiedAgenda) ->
         ).status_code
         == 403
     )
+
+
+def test_occupancy_report_counts_open_booked_and_blocked_minutes(agenda: VerifiedAgenda) -> None:
+    client, base = agenda.client, agenda.path()
+    day = datetime.now(AGENDA_TZ).date() + timedelta(days=40)
+    professional = post(agenda, "/professionals", {"name": "Barbeiro do relatório"})
+    service = post(agenda, "/services", {"name": "Corte do relatório", "duration_minutes": 60, "price_cents": 5000})
+    post(agenda, "/hours", {"professional_id": professional["id"], "weekday": day.weekday(),
+                            "opens_at": "09:00", "closes_at": "13:00"})
+    for hour, name in ((9, "Cliente A"), (10, "Cliente B")):
+        post(agenda, "/appointments", {"professional_id": professional["id"], "service_id": service["id"],
+                                       "starts_at": f"{day}T{hour:02d}:00", "client_name": name,
+                                       "request_id": str(uuid4())})
+    post(agenda, "/blocks", {"professional_id": professional["id"], "starts_at": f"{day}T12:00",
+                             "ends_at": f"{day}T12:30", "label": "Almoço", "request_id": str(uuid4())})
+
+    query = {"from": str(day - timedelta(days=6)), "to": str(day + timedelta(days=1))}
+    response = client.get(f"{base}/occupancy", headers=agenda.alice, params=query)
+    assert response.status_code == 200, response.text
+    body = response.json()
+    rows = [row for row in body["rows"] if row["professional_id"] == professional["id"]]
+    # Uma semana: o expediente aparece uma vez (no dia da semana cadastrado).
+    assert len(rows) == 1
+    row = rows[0]
+    assert row["day"] == str(day) and row["open_minutes"] == 240
+    assert row["booked_minutes"] == 120 and row["blocked_minutes"] == 30
+    assert row["appointments"] == 2 and row["expected_amount_cents"] == 10000
+    assert any(item["id"] == professional["id"] for item in body["professionals"])
+
+    too_long = {"from": str(day), "to": str(day + timedelta(days=400))}
+    assert client.get(f"{base}/occupancy", headers=agenda.alice, params=too_long).status_code == 422
+    other = agenda.path(tenant=agenda.platform.tenant_b)
+    assert client.get(f"{other}/occupancy", headers=agenda.alice, params=query).status_code in {403, 404}
