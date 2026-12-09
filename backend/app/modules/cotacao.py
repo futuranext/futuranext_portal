@@ -10,6 +10,7 @@ bot e regras SwissRe exige `cliente_admin` (o antigo perfil admin do portal Equi
 
 from functools import partial
 from typing import Annotated, Any
+from urllib.parse import quote
 from uuid import UUID
 
 import httpx
@@ -288,18 +289,21 @@ def delivery_template(
 async def save_delivery_template(
     tenant_id: UUID, request: Request, identity: CurrentUser, database: Data,
 ):
-    """Template Word enviado como o próprio arquivo (corpo binário), com o nome em X-Filename."""
+    """Template Word enviado como o próprio arquivo (corpo binário), com o nome em ?filename=.
+
+    O nome vai na URL e não num cabeçalho próprio: o CORS da API só libera os cabeçalhos padrão.
+    """
     content = await request.body()
     if not content:
         raise HTTPException(422, "Envie um arquivo Word (.docx).")
     if len(content) > TEMPLATE_LIMIT:
         raise HTTPException(413, "Envie um arquivo Word (.docx) de até 10 MB.")
-    filename = request.headers.get("x-filename", "")[:600]
+    filename = request.query_params.get("filename", "")[:300]
     admin = await run_in_threadpool(authorize, database, identity, tenant_id, write=True)
     return await run_in_threadpool(
         partial(
             service(request).request, "PUT", tenant_id, "/delivery/template", identity=identity,
             admin=admin, content=content, timeout=60,
-            extra_headers={"Content-Type": DOCX, "X-Filename": filename},
+            extra_headers={"Content-Type": DOCX, "X-Filename": quote(filename)},
         )
     )

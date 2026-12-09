@@ -125,9 +125,9 @@ export default function QuotationDelivery() {
     }
     setUploading(true)
     try {
-      const response = await portalFetch('/api/delivery/template', {
+      const response = await portalFetch(`/api/delivery/template?filename=${encodeURIComponent(file.name)}`, {
         method: 'PUT',
-        headers: { 'Content-Type': DOCX, 'X-Filename': encodeURIComponent(file.name) },
+        headers: { 'Content-Type': DOCX },
         body: file,
       })
       const body = await response.json()

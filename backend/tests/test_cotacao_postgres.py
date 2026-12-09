@@ -124,8 +124,8 @@ def test_quotation_template_is_forwarded_as_file(platform: Platform) -> None:  #
         assert len(recorder.calls) == count
     with TestClient(build(platform, platform.alice, "alice@example.test", recorder)) as client:
         saved = client.put(
-            f"{base_a}/delivery/template", content=template,
-            headers={"Content-Type": "application/octet-stream", "X-Filename": "Cota%C3%A7%C3%A3o.docx"},
+            f"{base_a}/delivery/template?filename=Cota%C3%A7%C3%A3o.docx", content=template,
+            headers={"Content-Type": "application/octet-stream"},
         )
         assert saved.json()["ok"]
         call = recorder.calls[-1]
