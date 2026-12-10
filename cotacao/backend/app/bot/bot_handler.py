@@ -423,6 +423,7 @@ class BotHandler:
                 # Enviar os PDFs escolhidos em "Envio da cotação" (portal) e verificar o retorno.
                 arquivos = self._arquivos_da_cotacao(cotacao_id, pdf_path, data) if pdf_path else []
                 enviados = 0
+                confirmados = 0
                 if self.ultramsg_api:
                     for indice, arquivo in enumerate(arquivos):
                         try:
@@ -438,6 +439,19 @@ class BotHandler:
                                 )
                             else:
                                 aceito = resposta_documento is True
+                            # A fila do WhatsApp entrega na ordem de saída: espera este PDF sair
+                            # antes do próximo e da mensagem final, que deve ser a última.
+                            situacao = None
+                            espera = getattr(self.ultramsg_api, "wait_sent", None)
+                            if aceito and espera and isinstance(resposta_documento, dict)                                     and resposta_documento.get("messageId"):
+                                situacao = espera(resposta_documento["messageId"])
+                                if situacao is False:
+                                    aceito = False
+                                    logger.warning(
+                                        "PDF %s da cotação %s não foi enviado pelo WhatsApp",
+                                        os.path.basename(arquivo), cotacao_id
+                                    )
+                            confirmados += 1 if situacao is True else 0
                             enviados += 1 if aceito else 0
                         except Exception:
                             logger.exception(
@@ -446,7 +460,12 @@ class BotHandler:
                             )
                 pdf_enviado = bool(arquivos) and enviados == len(arquivos)
 
-                if pdf_enviado and len(arquivos) > 1:
+                if pdf_enviado and confirmados == len(arquivos):
+                    mensagem_documento = (
+                        "Os documentos PDF foram enviados acima." if len(arquivos) > 1
+                        else "O documento PDF foi enviado acima."
+                    )
+                elif pdf_enviado and len(arquivos) > 1:
                     mensagem_documento = "Os documentos PDF foram aceitos para envio pelo WhatsApp."
                 elif pdf_enviado:
                     mensagem_documento = "O documento PDF foi aceito para envio pelo WhatsApp."

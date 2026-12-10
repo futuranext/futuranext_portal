@@ -190,3 +190,31 @@ def test_bot_sends_files_chosen_in_portal(tmp_path, monkeypatch, options, templa
         assert storage.saved == [('026401135081_modelo', model.name, b'%PDF-1.7 modelo')]
     else:
         assert storage.saved == []
+
+
+@pytest.mark.parametrize('answers, expected', [
+    (['queued', 'processing', 'sent'], True),
+    (['queued', 'delivered'], True),
+    (['processing', 'failed'], False),
+    ([403], None),  # chave sem messages:read: espera fixa, sem confirmação
+    (['queued'] * 50, None),  # tempo esgotado
+])
+def test_waits_for_whatsapp_queue_before_next_message(monkeypatch, answers, expected):
+    """O texto final só sai depois dos PDFs: a fila do WhatsApp envia o que estiver pronto primeiro."""
+    import httpx
+    from app import whatsapp
+    calls = []
+    clock = iter(range(1000))
+    monkeypatch.setattr(whatsapp.time, 'monotonic', lambda: next(clock))
+    monkeypatch.setattr(whatsapp.time, 'sleep', lambda _seconds: None)
+
+    def handler(request):
+        calls.append(request.url.path)
+        answer = answers[min(len(calls), len(answers)) - 1]
+        if isinstance(answer, int):
+            return httpx.Response(answer, json={'error': {'code': 'FORBIDDEN'}})
+        return httpx.Response(200, json={'id': 'm1', 'status': answer})
+
+    client = whatsapp.WhatsAppClient('http://whatsapp', 'wp_test-key', transport=httpx.MockTransport(handler))
+    assert client.wait_sent('m1', timeout=10) is expected
+    assert set(calls) == {'/api/v1/messages/m1'}

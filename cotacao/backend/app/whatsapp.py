@@ -13,6 +13,8 @@ import httpx
 
 logger = logging.getLogger(__name__)
 MAX_TEXT = 4096
+SENT_STATES = ('sent', 'delivered', 'read')
+FAILED_STATES = ('failed', 'cancelled', 'unknown')
 LOOKUP_BATCH = 200
 
 
@@ -92,6 +94,27 @@ class WhatsAppClient:
             'caption': caption[:1024], 'idempotency_key': key or uuid.uuid4().hex})
         return str(data.get('id'))
 
+    def wait_sent(self, message_id: str, timeout: float = 120.0, interval: float = 2.0) -> bool | None:
+        """Espera a fila do serviço enviar a mensagem ao WhatsApp, para manter a ordem das mensagens.
+
+        True: enviada; False: falhou; None: sem confirmação (tempo esgotado ou consulta recusada).
+        """
+        deadline = time.monotonic() + timeout
+        while True:
+            try:
+                status = self._call('GET', f'/api/v1/messages/{message_id}').get('status')
+            except WhatsAppError as error:
+                logger.warning('Situação do envio indisponível (%s); aguardando sem confirmação', error.code)
+                time.sleep(max(0.0, min(15.0, deadline - time.monotonic())))
+                return None
+            if status in SENT_STATES:
+                return True
+            if status in FAILED_STATES:
+                return False
+            if time.monotonic() >= deadline:
+                return None
+            time.sleep(interval)
+
     def labels(self, max_age: float = 60) -> list[dict]:
         cached_at, items = self._labels
         if time.monotonic() - cached_at < max_age:
@@ -162,3 +185,10 @@ class GuardedSender:
             return False
         self.store.add_message(phone, 'bot', caption or name, message_type='document')
         return {'sent': True, 'messageId': message_id}
+
+    def wait_sent(self, message_id: str, timeout: float = 120.0) -> bool | None:
+        try:
+            return self.client.wait_sent(message_id, timeout)
+        except Exception:
+            logger.exception('Falha ao consultar a situação do envio')
+            return None
