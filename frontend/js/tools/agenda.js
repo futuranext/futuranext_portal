@@ -1,6 +1,6 @@
 import {api, ApiError, resource} from '../client.js';
 import {
-  actionForm, button, checkField, element, field, focusHeading, inputField,
+  actionForm, button, checkField, definitionList, element, field, focusHeading, inputField,
   muted, notice, panel, runAction, select, statusMessage, UserMessage,
 } from '../ui.js';
 
@@ -15,6 +15,15 @@ const statusLabel = {
   scheduled: 'Agendado', confirmed: 'Confirmado', cancelled: 'Cancelado',
   completed: 'Concluído', no_show: 'Falta', blocked: 'Bloqueado',
 };
+
+// Comanda: formas de pagamento (taxa da maquininha descontada antes da comissão).
+const paymentMethods = [['dinheiro', 'Dinheiro'], ['pix', 'Pix'], ['debito', 'Cartão de débito'], ['credito', 'Cartão de crédito']];
+const methodLabel = Object.fromEntries(paymentMethods);
+const money = (cents) => currency.format(cents / 100);
+const percent = (bp) => `${(bp / 100).toLocaleString('pt-BR', {maximumFractionDigits: 2})}%`;
+const share = (cents, bp) => Math.floor((cents * bp + 5000) / 10000);
+const toBasisPoints = (value) => Math.round(Number(String(value).replace(',', '.')) * 100);
+const lowStock = (items) => (items ?? []).filter((item) => item.active && item.track_stock && item.stock_quantity <= item.min_stock);
 
 function localInput(value) {
   const parts = Object.fromEntries(localParts.formatToParts(new Date(value)).map(({type, value: part}) => [type, part]));
@@ -127,6 +136,116 @@ function slotActions(slot, save) {
   );
 }
 
+// --- Comanda do atendimento --------------------------------------------------------------------
+
+function actionButton(label, secondary, feedback, action) {
+  const control = button(label, secondary);
+  control.addEventListener('click', runAction(control, feedback, action));
+  return control;
+}
+
+function comandaPanel(model, view, canEdit, save, close) {
+  const slot = model.slots.find((item) => item.id === view.slot && item.kind === 'appointment');
+  if (!slot) return null;
+  const professional = model.professionals.find((item) => item.id === slot.professional_id);
+  const service = model.services.find((item) => item.id === slot.service_id);
+  const offerings = new Map((model.offerings ?? []).map((item) => [item.id, item]));
+  const path = `/appointments/${resource(slot.id)}`;
+  const closed = ['cancelled', 'no_show'].includes(slot.status);
+  const started = new Date(slot.starts_at) <= new Date();
+  const feedback = statusMessage();
+
+  const statusButtons = element('div', {class: 'form-actions'});
+  if (['scheduled', 'confirmed'].includes(slot.status)) {
+    const change = (status, message) => () => save(path, {method: 'PATCH', body: {status}}, message, {
+      409: 'Este atendimento mudou de situação. Atualize a agenda e tente novamente.',
+      422: 'O atendimento ainda não começou.',
+    });
+    if (slot.status === 'scheduled') statusButtons.append(actionButton('Confirmar', true, feedback, change('confirmed', 'Atendimento confirmado.')));
+    if (started) {
+      statusButtons.append(actionButton('Concluir sem pagamento', true, feedback, change('completed', 'Atendimento concluído.')));
+      statusButtons.append(actionButton('Registrar falta', true, feedback, change('no_show', 'Falta registrada.')));
+    }
+    statusButtons.append(actionButton('Cancelar atendimento', true, feedback, () => (
+      window.confirm(`Cancelar o atendimento de ${slot.label}?`) ? change('cancelled', 'Atendimento cancelado.')() : null)));
+  }
+
+  const productsCents = slot.items.reduce((total, item) => total + item.quantity * item.unit_price_cents, 0);
+  const serviceCents = slot.service_price_cents ?? 0;
+  const itemRows = slot.items.map((item) => {
+    const offering = offerings.get(item.offering_id);
+    const row = element('div', {class: 'comanda-item'},
+      element('span', {}, `${item.quantity} × ${offering?.name ?? 'Produto'}`),
+      element('strong', {}, money(item.quantity * item.unit_price_cents)));
+    if (!closed) {
+      row.append(actionButton('Remover', true, feedback, () => save(`${path}/items/${resource(item.id)}`,
+        {method: 'DELETE'}, 'Produto removido; a quantidade voltou ao estoque.')));
+    }
+    return row;
+  });
+  const available = (model.offerings ?? []).filter((item) => item.active);
+  const deduplicate = createIdempotency();
+  const addForm = !closed && available.length ? actionForm([element('div', {class: 'form-grid'},
+    optionsField('Produto', 'offering_id', available.map((item) => [item.id,
+      `${item.name} · ${money(item.price_cents)}${item.track_stock ? ` · saldo ${item.stock_quantity}` : ''}`])),
+    inputField('Quantidade', 'quantity', {type: 'number', min: 1, max: 999, value: 1, required: true}),
+  )], 'Adicionar produto', (data) => save(`${path}/items`, {method: 'POST', body: deduplicate({
+    offering_id: data.get('offering_id'), quantity: Number(data.get('quantity')),
+  })}, 'Produto lançado e baixado do estoque.', {
+    409: 'Estoque insuficiente para este produto ou o atendimento foi cancelado. Peça ao administrador para registrar a entrada em Cadastros.',
+  })) : null;
+
+  // Taxa e comissão: gravadas no pagamento; antes disso, estimativa com o cadastro atual.
+  const fees = model.payment_fees ?? {};
+  const method = slot.payment_method;
+  const feeBp = method ? slot.payment_fee_bp : null;
+  const commissionBp = method ? slot.commission_bp : professional?.commission_bp ?? 0;
+  const productBp = method ? slot.product_commission_bp : professional?.product_commission_bp ?? 0;
+  const totals = [['Serviço', money(serviceCents)], ['Produtos', money(productsCents)], ['Total a receber', money(serviceCents + productsCents)]];
+  if (method) {
+    const serviceFee = share(serviceCents, feeBp);
+    const productFee = share(productsCents, feeBp);
+    totals.push(['Forma de pagamento', `${methodLabel[method]} · taxa ${percent(feeBp)} (${money(serviceFee + productFee)})`],
+      ['Comissão do barbeiro', `${money(share(serviceCents - serviceFee, commissionBp) + share(productsCents - productFee, productBp))} (serviço ${percent(commissionBp)}, produtos ${percent(productBp)}, sobre o valor sem a taxa)`]);
+  } else if (canEdit) {
+    totals.push(['Comissão (sem taxa)', `serviço ${percent(commissionBp)} · produtos ${percent(productBp)}`]);
+  }
+
+  let payment = null;
+  if (!closed && (started || slot.status === 'completed')) {
+    payment = actionForm([optionsField(method ? 'Alterar forma de pagamento' : 'Forma de pagamento', 'payment_method',
+      paymentMethods.map(([key, label]) => [key, fees[key] ? `${label} (taxa ${percent(fees[key])})` : label]), method ?? '')],
+    method ? 'Salvar forma de pagamento' : 'Registrar pagamento e concluir', (data) => save(`${path}/payment`, {
+      method: 'PUT', body: {payment_method: data.get('payment_method')},
+    }, 'Pagamento registrado.', {409: 'Atendimento cancelado ou com falta não recebe pagamento.'}));
+  } else if (!closed) {
+    payment = muted('A forma de pagamento é registrada depois do início do atendimento.');
+  }
+  const undo = method ? actionButton('Desfazer pagamento', true, feedback, () => (
+    window.confirm('Desfazer o registro do pagamento? O atendimento continua concluído.')
+      ? save(`${path}/payment`, {method: 'DELETE'}, 'Pagamento desfeito.') : null)) : null;
+
+  const closeButton = button('Fechar comanda', true);
+  closeButton.addEventListener('click', close);
+  const section = panel(`Comanda · ${slot.label}`,
+    definitionList([
+      ['Horário', describeTime(slot, localInput(slot.starts_at).slice(0, 10))],
+      ['Barbeiro', professional?.name ?? '—'], ['Serviço', service?.name ?? '—'],
+      ['Situação', statusLabel[slot.status]],
+    ]),
+    statusButtons.childElementCount ? statusButtons : null,
+    element('h3', {}, 'Produtos consumidos'),
+    itemRows.length ? element('div', {class: 'stack compact'}, itemRows) : muted('Nenhum produto lançado.'),
+    addForm,
+    element('h3', {}, 'Pagamento'),
+    definitionList(totals), payment, undo,
+    feedback,
+    element('div', {class: 'form-actions'}, closeButton));
+  section.classList.add('comanda');
+  section.id = 'comanda';
+  return section;
+}
+
 // --- Quadro do dia: colunas por barbeiro, linhas de 15 minutos --------------------------------
 
 const ROW_MINUTES = 15;
@@ -143,7 +262,7 @@ function daySlots(model, day, ids) {
     && localInput(slot.starts_at).slice(0, 10) <= day && localInput(slot.ends_at).slice(0, 10) >= day);
 }
 
-function dayBoard(model, view) {
+function dayBoard(model, view, open) {
   const shown = model.professionals.filter((item) => item.active && (!view.professional || item.id === view.professional));
   if (!shown.length) return muted('Cadastre um barbeiro ativo para ver o quadro.');
   const ids = new Set(shown.map((item) => item.id));
@@ -165,8 +284,8 @@ function dayBoard(model, view) {
   const row = (minutes) => Math.round((Math.min(Math.max(minutes, first), last) - first) / ROW_MINUTES) + 2;
 
   const board = element('div', {class: 'day-board', role: 'table', 'aria-label': `Quadro de ${view.day}`});
-  board.style.gridTemplateColumns = `4.2rem repeat(${shown.length}, minmax(10rem, 1fr))`;
-  board.style.gridTemplateRows = `auto repeat(${rows}, 1.35rem)`;
+  board.style.gridTemplateColumns = `4.6rem repeat(${shown.length}, minmax(13rem, 1fr))`;
+  board.style.gridTemplateRows = `auto repeat(${rows}, 2rem)`;
   board.append(element('div', {class: 'board-corner'}));
   shown.forEach((professional, index) => {
     const own = hours.filter((item) => item.professional_id === professional.id);
@@ -201,9 +320,16 @@ function dayBoard(model, view) {
   for (const slot of slots) {
     const [start, end] = span(slot);
     const text = slot.kind === 'block' ? slot.label : `${slot.label}${slot.service_id ? ` · ${services.get(slot.service_id) ?? ''}` : ''}`;
-    const block = element('div', {class: `board-slot ${slot.status}`, role: 'cell',
-      title: `${clockLabel(start)}–${clockLabel(end)} · ${text} · ${boardStatus[slot.status] ?? ''}`},
-    element('strong', {}, `${clockLabel(start)}–${clockLabel(end)}`), element('span', {}, text));
+    const title = `${clockLabel(start)}–${clockLabel(end)} · ${text} · ${boardStatus[slot.status] ?? ''}`;
+    const paid = slot.payment_method ? `Pago · ${methodLabel[slot.payment_method]}` : '';
+    const appointment = slot.kind === 'appointment';
+    const block = element(appointment ? 'button' : 'div', {
+      class: `board-slot ${slot.status}${slot.id === view.slot ? ' selected' : ''}`,
+      title: appointment ? `${title} · clique para abrir a comanda` : title,
+      ...(appointment ? {type: 'button', 'aria-label': `Abrir comanda: ${title}`} : {role: 'cell'}),
+    }, element('strong', {}, `${clockLabel(start)}–${clockLabel(end)}`), element('span', {}, text),
+    paid ? element('small', {}, paid) : null);
+    if (appointment) block.addEventListener('click', () => open(slot.id));
     block.style.gridColumn = String([...ids].indexOf(slot.professional_id) + 2);
     block.style.gridRow = `${row(start)} / ${Math.max(row(end), row(start) + 1)}`;
     board.append(block);
@@ -223,7 +349,7 @@ function dayBoard(model, view) {
   return element('div', {class: 'stack compact'}, element('div', {class: 'board-scroll'}, board), legend);
 }
 
-function boardPanel(model, view, load, redraw) {
+function boardPanel(model, view, load, redraw, open) {
   const inRange = (day) => day >= model.range_start && day < model.range_end;
   const go = async (day) => {
     view.day = day;
@@ -258,10 +384,12 @@ function boardPanel(model, view, load, redraw) {
   }));
   actions.append(field('Dia', date), field('Barbeiro', filter), refresh);
   const title = displayDate.format(new Date(`${view.day}T00:00:00Z`));
-  return panel(`Quadro do dia · ${title[0].toUpperCase()}${title.slice(1)}`, actions, status, dayBoard(model, view));
+  return element('div', {class: 'board-panel'}, panel(`Quadro do dia · ${title[0].toUpperCase()}${title.slice(1)}`,
+    muted('Clique em um atendimento para abrir a comanda: situação, produtos e forma de pagamento.'),
+    actions, status, dayBoard(model, view, open)));
 }
 
-function agendaList(model, canEdit, save) {
+function agendaList(model, canEdit, save, open) {
   const professionals = new Map(pairs(model.professionals));
   const services = new Map(pairs(model.services));
   const sections = new Map();
@@ -274,16 +402,29 @@ function agendaList(model, canEdit, save) {
     const title = `${describeTime(slot, firstDay)} · ${slot.label} · ${stateLabel}`;
     const metadata = [professionals.get(slot.professional_id)];
     if (slot.service_id) metadata.push(services.get(slot.service_id), currency.format(slot.service_price_cents / 100));
+    if (slot.payment_method) metadata.push(`Pago · ${methodLabel[slot.payment_method]}`);
     const actions = canEdit && slotActions(slot, save);
+    const opener = slot.kind === 'appointment' ? button('Abrir comanda', true) : null;
+    opener?.addEventListener('click', () => open(slot.id));
     sections.get(firstDay).push(actions
-      ? disclosure(title, muted(metadata.filter(Boolean).join(' · ')), actions)
-      : element('article', {class: 'record'}, element('strong', {}, title), muted(metadata.filter(Boolean).join(' · '))));
+      ? disclosure(title, muted(metadata.filter(Boolean).join(' · ')), opener, actions)
+      : element('article', {class: 'record'}, element('strong', {}, title), muted(metadata.filter(Boolean).join(' · ')), opener));
   }
 
   return Array.from(sections, ([day, slots]) => panel(displayDate.format(new Date(`${day}T00:00:00Z`)), ...slots));
 }
 
 function scheduleView(model, canEdit, load, save, view, redraw) {
+  const open = (id) => {
+    view.slot = id;
+    redraw();
+    document.getElementById('comanda')?.scrollIntoView({behavior: 'smooth', block: 'start'});
+    document.querySelector('#comanda h2')?.focus();
+  };
+  const close = () => {
+    view.slot = '';
+    redraw();
+  };
   if (view.day < model.range_start || view.day >= model.range_end) view.day = model.range_start;
   const start = model.range_start;
   const end = shiftDate(model.range_end, -1);
@@ -322,9 +463,12 @@ function scheduleView(model, canEdit, load, save, view, redraw) {
   ) : null;
   const filtered = view.professional
     ? {...model, slots: model.slots.filter((slot) => slot.professional_id === view.professional)} : model;
-  const entries = agendaList(filtered, canEdit, save);
+  const entries = agendaList(filtered, canEdit, save, open);
+  const comanda = comandaPanel(model, view, canEdit, save, close);
+  comanda?.querySelector('h2')?.setAttribute('tabindex', '-1');
   return [
-    boardPanel(model, view, load, redraw),
+    boardPanel(model, view, load, redraw, open),
+    comanda,
     panel('Período da agenda', rangeForm, periods),
     panel('Resumo do período (todos os barbeiros)', metrics), create,
     model.truncated ? notice('A lista mostra os primeiros 600 registros. Reduza o período para consultar os demais.') : null,
@@ -332,14 +476,45 @@ function scheduleView(model, canEdit, load, save, view, redraw) {
   ];
 }
 
+function percentField(label, name, bp, hint) {
+  return inputField(label, name, {type: 'number', min: 0, max: 100, step: '.01', value: (bp ?? 0) / 100, required: true}, hint);
+}
+
 function professionalForm(item, save) {
-  const fields = [inputField('Nome', 'name', {value: item?.name, maxlength: 100, minlength: 2, required: true})];
+  const fields = [element('div', {class: 'form-grid'},
+    inputField('Nome', 'name', {value: item?.name, maxlength: 100, minlength: 2, required: true}),
+    percentField('Comissão sobre serviços (%)', 'commission', item?.commission_bp, 'Calculada sobre o valor sem a taxa da forma de pagamento.'),
+    percentField('Comissão sobre produtos (%)', 'product_commission', item?.product_commission_bp),
+  )];
   if (item) fields.push(checkField('Profissional ativo', 'active', item.active));
   return actionForm(fields, item ? 'Salvar profissional' : 'Cadastrar profissional', (data) => save(
     item ? `/professionals/${resource(item.id)}` : '/professionals',
-    {method: item ? 'PATCH' : 'POST', body: {name: data.get('name').trim(), active: item ? data.has('active') : true}},
+    {method: item ? 'PATCH' : 'POST', body: {
+      name: data.get('name').trim(), active: item ? data.has('active') : true,
+      commission_bp: toBasisPoints(data.get('commission')), product_commission_bp: toBasisPoints(data.get('product_commission')),
+    }},
     'Profissional salvo.',
   ));
+}
+
+function feesForm(fees, save) {
+  return actionForm([element('div', {class: 'form-grid'}, paymentMethods.map(([key, label]) => (
+    percentField(`${label} (%)`, key, fees?.[key])
+  )))], 'Salvar taxas', (data) => save('/payment-fees', {method: 'PUT', body: Object.fromEntries(
+    paymentMethods.map(([key]) => [key, toBasisPoints(data.get(key))]),
+  )}, 'Taxas salvas. Valem para os próximos pagamentos registrados.'));
+}
+
+function stockForm(item, save) {
+  return actionForm([element('div', {class: 'form-grid'},
+    inputField('Quantidade', 'change', {type: 'number', min: -1000000, max: 1000000, step: 1, required: true},
+      'Positivo para entrada (compra); negativo para ajuste (perda, uso interno).'),
+  )], 'Registrar movimento de estoque', (data) => {
+    const change = Number(data.get('change'));
+    if (!change) throw new UserMessage('Informe uma quantidade diferente de zero.');
+    return save(`/offerings/${resource(item.id)}/stock`, {method: 'POST', body: {change}}, 'Estoque atualizado.',
+      'O ajuste deixaria o saldo negativo.');
+  });
 }
 
 function priceField(item) {
@@ -371,17 +546,23 @@ function offeringForm(item, save) {
     element('div', {class: 'form-grid'},
       inputField('Nome', 'name', {value: item?.name, maxlength: 120, minlength: 2, required: true}),
       priceField(item),
+      item ? null : inputField('Saldo inicial', 'stock_quantity', {type: 'number', min: 0, max: 1000000, value: 0, required: true}),
+      inputField('Estoque mínimo', 'min_stock', {type: 'number', min: 0, max: 1000000, value: item?.min_stock ?? 0, required: true},
+        'Abaixo ou igual a este saldo, o produto aparece em "Produtos para comprar".'),
     ),
     field('Descrição (opcional)', element('textarea', {name: 'description', maxlength: 600, rows: 3}, item?.description ?? '')),
+    checkField('Controlar estoque (a comanda baixa o saldo)', 'track_stock', item ? item.track_stock : true),
   ];
   if (item) fields.push(checkField('Produto ativo', 'active', item.active));
-  return actionForm(fields, item ? 'Salvar produto' : 'Cadastrar produto', (data) => save(
-    item ? `/offerings/${resource(item.id)}` : '/offerings',
-    {method: item ? 'PATCH' : 'POST', body: {
+  return actionForm(fields, item ? 'Salvar produto' : 'Cadastrar produto', (data) => {
+    const body = {
       name: data.get('name').trim(), description: data.get('description').trim(),
       price_cents: Math.round(Number(data.get('price')) * 100), active: item ? data.has('active') : true,
-    }}, 'Produto salvo.',
-  ));
+      track_stock: data.has('track_stock'), min_stock: Number(data.get('min_stock')),
+    };
+    if (!item) body.stock_quantity = Number(data.get('stock_quantity'));
+    return save(item ? `/offerings/${resource(item.id)}` : '/offerings', {method: item ? 'PATCH' : 'POST', body}, 'Produto salvo.');
+  });
 }
 
 // Exclusão definitiva. Item com histórico (serviço já agendado) é recusado: o portal orienta a desativar.
@@ -424,29 +605,42 @@ function hoursForm(item, professionals, save) {
 function catalogView(model, canEdit, save) {
   const professionals = new Map(pairs(model.professionals));
   const professionalRows = model.professionals.map((item) => {
-    const label = `${item.name} · ${state(item.active)}`;
+    const label = `${item.name} · comissão ${percent(item.commission_bp)} serviços, ${percent(item.product_commission_bp)} produtos · ${state(item.active)}`;
     return canEdit ? disclosure(label, professionalForm(item, save)) : muted(label);
   });
   const serviceRows = model.services.map((item) => {
     const label = `${item.name} · ${item.duration_minutes} min · ${currency.format(item.price_cents / 100)} · ${state(item.active)}`;
     return canEdit ? disclosure(label, serviceForm(item, save), deleteControl('services', item, save)) : muted(label);
   });
+  const toBuy = lowStock(model.offerings);
   const productRows = (model.offerings ?? []).map((item) => {
-    const label = `${item.name} · ${currency.format(item.price_cents / 100)} · ${state(item.active)}`;
-    if (canEdit) return disclosure(label, offeringForm(item, save), deleteControl('offerings', item, save));
+    const stock = item.track_stock ? `saldo ${item.stock_quantity} (mín. ${item.min_stock})` : 'sem controle de estoque';
+    const label = `${toBuy.includes(item) ? '⚠ ' : ''}${item.name} · ${currency.format(item.price_cents / 100)} · ${stock} · ${state(item.active)}`;
+    if (canEdit) {
+      return disclosure(label, offeringForm(item, save), item.track_stock ? disclosure('Entrada ou ajuste de estoque', stockForm(item, save)) : null,
+        deleteControl('offerings', item, save));
+    }
     return element('div', {class: 'record'}, element('strong', {}, label), item.description && muted(item.description));
   });
   const hourRows = model.hours.map((item) => {
     const label = `${professionals.get(item.professional_id)} · ${weekdays[item.weekday]} · ${item.opens_at.slice(0, 5)}–${item.closes_at.slice(0, 5)} · ${state(item.active)}`;
     return canEdit ? disclosure(label, hoursForm(item, model.professionals, save)) : muted(label);
   });
+  const alert = canEdit && toBuy.length ? element('section', {class: 'panel stock-alert', role: 'alert'},
+    element('h2', {}, `Produtos para comprar (${toBuy.length})`),
+    muted('Estes produtos estão com saldo igual ou abaixo do estoque mínimo:'),
+    element('ul', {}, toBuy.map((item) => element('li', {}, `${item.name}: saldo ${item.stock_quantity}, mínimo ${item.min_stock}`)))) : null;
   return [
+    alert,
     panel('Profissionais', canEdit ? disclosure('Novo profissional', professionalForm(null, save)) : null,
       listOrEmpty(professionalRows, 'Nenhum profissional cadastrado.')),
     panel('Serviços', canEdit ? disclosure('Novo serviço', serviceForm(null, save)) : null,
       listOrEmpty(serviceRows, 'Nenhum serviço cadastrado.')),
-    panel('Produtos oferecidos', canEdit ? disclosure('Novo produto', offeringForm(null, save)) : null,
-      listOrEmpty(productRows, 'Nenhum produto oferecido cadastrado.')),
+    panel('Produtos', canEdit ? disclosure('Novo produto', offeringForm(null, save)) : null,
+      listOrEmpty(productRows, 'Nenhum produto cadastrado.')),
+    panel('Taxas das formas de pagamento',
+      muted('Taxa cobrada pela maquininha ou banco em cada forma de pagamento. A comissão do barbeiro é calculada sobre o valor já sem a taxa.'),
+      canEdit ? feesForm(model.payment_fees, save) : definitionList(paymentMethods.map(([key, label]) => [label, percent(model.payment_fees?.[key] ?? 0)]))),
     panel('Expediente semanal', muted('Cadastre faixas separadas no mesmo dia para representar pausas.'),
       canEdit && model.professionals.length ? disclosure('Novo horário', hoursForm(null, model.professionals, save)) : null,
       listOrEmpty(hourRows, 'Nenhum horário cadastrado.')),
@@ -494,10 +688,13 @@ export async function renderAgenda(target, {tenant, tool, signal, canEdit}) {
   const view = {
     day: today >= model.range_start && today < model.range_end ? today : model.range_start,
     professional: '',
+    slot: '',
   };
   const content = element('div', {class: 'stack'});
   const feedback = statusMessage();
-  const tabs = [['agenda', 'Agenda'], ['occupancy', 'Ocupação'], ['catalog', 'Cadastros'], ['conversation', 'Configuração de conversa']];
+  const tabs = [['agenda', 'Agenda'], ['occupancy', 'Ocupação']];
+  if (canEdit) tabs.push(['closing', 'Fechamento']);
+  tabs.push(['catalog', 'Cadastros'], ['conversation', 'Configuração de conversa']);
   if (tool.slug === 'barbearia') {
     tabs.push(['attendance', 'Atendimentos'], ['whatsapp', 'WhatsApp'], ['flow', 'Fluxo de conversação']);
   }
@@ -527,7 +724,8 @@ export async function renderAgenda(target, {tenant, tool, signal, canEdit}) {
     try {
       result = await api(`${base}${path}`, {...options, signal});
     } catch (error) {
-      if (conflict && error instanceof ApiError && error.status === 409) throw new UserMessage(conflict);
+      const known = typeof conflict === 'string' ? {409: conflict} : conflict;
+      if (known && error instanceof ApiError && known[error.status]) throw new UserMessage(known[error.status]);
       throw error;
     }
     if (signal?.aborted) return;
@@ -554,6 +752,8 @@ export async function renderAgenda(target, {tenant, tool, signal, canEdit}) {
 
   function draw() {
     const scoped = tabSignal();
+    const toBuy = canEdit ? lowStock(model.offerings).length : 0;
+    controls.get('catalog').textContent = toBuy ? `Cadastros · ${toBuy} para comprar` : 'Cadastros';
     for (const [key, control] of controls) {
       const active = key === selected;
       control.setAttribute('aria-pressed', String(active));
@@ -579,6 +779,16 @@ export async function renderAgenda(target, {tenant, tool, signal, canEdit}) {
         .then(({renderOccupancy}) => renderOccupancy(holder, {base, signal: scoped, professionals: model.professionals, staff}))
         .catch((error) => {
           if (!scoped.aborted) holder.replaceChildren(notice(error instanceof UserMessage ? error.message : 'Não foi possível carregar a ocupação.', true));
+        });
+      return;
+    }
+    if (selected === 'closing') {
+      const holder = element('div', {class: 'stack'});
+      content.replaceChildren(holder);
+      void import('./closing.js')
+        .then(({renderClosing}) => renderClosing(holder, {base, signal: scoped, staff: tool.slug === 'barbearia' ? 'Barbeiro' : 'Profissional'}))
+        .catch((error) => {
+          if (!scoped.aborted) holder.replaceChildren(notice(error instanceof UserMessage ? error.message : 'Não foi possível carregar o fechamento.', true));
         });
       return;
     }
@@ -611,9 +821,13 @@ export async function renderAgenda(target, {tenant, tool, signal, canEdit}) {
   target.replaceChildren(navigation, feedback, content);
   draw();
 
+  // Mais espaço para o quadro: a página usa a largura da tela enquanto a ferramenta estiver aberta.
+  document.body.classList.add('wide-tool');
+  signal?.addEventListener('abort', () => document.body.classList.remove('wide-tool'));
+
   // A agenda se atualiza sozinha a cada minuto, exceto com formulário aberto ou em edição.
   const timer = setInterval(() => {
-    const editing = content.querySelector('details[open]') || content.contains(document.activeElement);
+    const editing = view.slot || content.querySelector('details[open]') || content.contains(document.activeElement);
     if (selected === 'agenda' && !editing && !document.hidden) void load(model.range_start, model.range_end).catch(() => {});
   }, 60000);
   signal?.addEventListener('abort', () => clearInterval(timer));

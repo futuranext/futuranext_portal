@@ -20,6 +20,9 @@ AgendaSlug = Literal["clinica", "barbearia"]
 AppointmentStatus = Literal["scheduled", "confirmed", "cancelled", "completed", "no_show"]
 SlotStatus = Literal["scheduled", "confirmed", "cancelled", "completed", "no_show", "blocked"]
 SlotKind = Literal["appointment", "block"]
+PaymentMethod = Literal["dinheiro", "pix", "debito", "credito"]
+PAYMENT_METHODS: tuple[str, ...] = ("dinheiro", "pix", "debito", "credito")
+BasisPoints = Annotated[int, Field(ge=0, le=10000, description="Percentual em pontos-base (4000 = 40%).")]
 StaffName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=2, max_length=100)]
 ServiceName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=2, max_length=120)]
 Label = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)]
@@ -102,6 +105,8 @@ UtcDatetime = Annotated[AwareDatetime, AfterValidator(to_utc)]
 class ProfessionalInput(Input):
     name: StaffName
     active: bool = True
+    commission_bp: BasisPoints = 0
+    product_commission_bp: BasisPoints = 0
 
 
 class Professional(ProfessionalInput):
@@ -124,10 +129,51 @@ class OfferingInput(Input):
     description: Message = ""
     price_cents: int = Field(ge=0, le=99999999)
     active: bool = True
+    track_stock: bool = True
+    min_stock: int = Field(0, ge=0, le=1000000)
+
+
+class OfferingCreate(OfferingInput):
+    stock_quantity: int = Field(0, ge=0, le=1000000, description="Saldo inicial.")
 
 
 class Offering(OfferingInput):
     id: UUID
+    stock_quantity: int
+
+
+class StockChange(Input):
+    change: int = Field(ge=-1000000, le=1000000, description="Entrada (positivo) ou ajuste (negativo).")
+
+    @model_validator(mode="after")
+    def not_zero(self) -> "StockChange":
+        if self.change == 0:
+            raise ValueError("Informe uma quantidade diferente de zero.")
+        return self
+
+
+class PaymentFees(Input):
+    dinheiro: BasisPoints = 0
+    pix: BasisPoints = 0
+    debito: BasisPoints = 0
+    credito: BasisPoints = 0
+
+
+class PaymentInput(Input):
+    payment_method: PaymentMethod
+
+
+class ItemCreate(Input):
+    offering_id: UUID
+    quantity: int = Field(1, ge=1, le=999)
+    request_id: UUID
+
+
+class SlotItem(BaseModel):
+    id: UUID
+    offering_id: UUID
+    quantity: int
+    unit_price_cents: int
 
 
 class HoursInput(Input):
@@ -197,6 +243,12 @@ class Slot(BaseModel):
     starts_at: UtcDatetime
     ends_at: UtcDatetime
     label: Label
+    payment_method: PaymentMethod | None = None
+    payment_fee_bp: int | None = None
+    commission_bp: int | None = None
+    product_commission_bp: int | None = None
+    paid_at: UtcDatetime | None = None
+    items: list[SlotItem] = Field(default_factory=list)
 
 
 class Conversation(Input):
@@ -227,6 +279,7 @@ class Snapshot(BaseModel):
     professionals: list[Professional]
     services: list[Service]
     offerings: list[Offering] = Field(default_factory=list)
+    payment_fees: PaymentFees = Field(default_factory=PaymentFees)
     hours: list[Hours]
     slots: list[Slot]
     truncated: bool
@@ -276,3 +329,60 @@ class Occupancy(BaseModel):
     services: list[NamedItem] = Field(default_factory=list)
     rows: list[OccupancyRow]
     service_rows: list[ServiceUsage] = Field(default_factory=list)
+
+
+def share(cents: int, basis_points: int) -> int:
+    """Parte em centavos de um percentual em pontos-base, arredondada para o centavo mais próximo."""
+    return (cents * basis_points + 5000) // 10000
+
+
+def slot_amounts(service: int, products: int, fee_bp: int, commission_bp: int, product_commission_bp: int) -> dict:
+    """Taxa da forma de pagamento e comissão do profissional sobre o valor já sem a taxa."""
+    service_fee, product_fee = share(service, fee_bp), share(products, fee_bp)
+    return {
+        "fee_cents": service_fee + product_fee,
+        "service_commission_cents": share(service - service_fee, commission_bp),
+        "product_commission_cents": share(products - product_fee, product_commission_bp),
+    }
+
+
+class ClosingMethod(BaseModel):
+    method: PaymentMethod
+    appointments: int
+    service_cents: int
+    products_cents: int
+    fee_cents: int
+    net_cents: int
+
+
+class ClosingProfessional(BaseModel):
+    professional_id: UUID
+    appointments: int
+    service_cents: int
+    products_cents: int
+    fee_cents: int
+    service_commission_cents: int
+    product_commission_cents: int
+    commission_cents: int
+
+
+class ClosingPending(BaseModel):
+    id: UUID
+    professional_id: UUID
+    status: AppointmentStatus
+    starts_at: UtcDatetime
+    label: Label
+    service_cents: int
+    products_cents: int
+
+
+class Closing(BaseModel):
+    """Fechamento do período: atendimentos concluídos e pagos, por forma de pagamento e por profissional."""
+
+    timezone: Literal["America/Sao_Paulo"] = "America/Sao_Paulo"
+    range_start: date
+    range_end: date
+    professionals: list[NamedItem]
+    methods: list[ClosingMethod]
+    by_professional: list[ClosingProfessional]
+    pending: list[ClosingPending]

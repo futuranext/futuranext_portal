@@ -10,14 +10,18 @@ from .agenda_models import AgendaSlug, Conversation, Metrics, day_boundary, same
 CatalogKind = Literal["professional", "service", "offering"]
 SlotKind = Literal["appointment", "block"]
 CATALOG_COLUMNS = {
-    "professional": ("agenda_professionals", ("name", "active")),
+    "professional": ("agenda_professionals", ("name", "active", "commission_bp", "product_commission_bp")),
     "service": ("agenda_services", ("name", "duration_minutes", "price_cents", "active")),
-    "offering": ("agenda_offerings", ("name", "description", "price_cents", "active")),
+    "offering": ("agenda_offerings", ("name", "description", "price_cents", "active", "track_stock", "min_stock")),
 }
+# O saldo só muda por entrada/ajuste do administrador ou pela comanda, nunca pelo formulário do produto.
+CATALOG_READONLY = {"professional": (), "service": (), "offering": ("stock_quantity",)}
 HOURS_FIELDS = "id, professional_id, weekday, opens_at, closes_at, active"
 SLOT_FIELDS = (
-    "id, professional_id, service_id, service_price_cents, kind, status, starts_at, ends_at, label"
+    "id, professional_id, service_id, service_price_cents, kind, status, starts_at, ends_at, label, "
+    "payment_method, payment_fee_bp, commission_bp, product_commission_bp, paid_at"
 )
+ITEM_FIELDS = "id, offering_id, quantity, unit_price_cents"
 CONVERSATION_FIELDS = ", ".join(Conversation.model_fields)
 CURRENT_TENANT = "tenant_id = :tenant AND tool_slug = :slug"
 LIST_LIMIT = 600
@@ -30,6 +34,7 @@ class AgendaRepository(Repository):
 
     def catalog(self, kind: CatalogKind) -> list[Record]:
         table, columns = CATALOG_COLUMNS[kind]
+        columns = (*columns, *CATALOG_READONLY[kind])
         return self._rows(
             f"SELECT id, {', '.join(columns)} FROM futuranext.{table} "
             f"WHERE {CURRENT_TENANT} ORDER BY name, id",
@@ -40,7 +45,7 @@ class AgendaRepository(Repository):
         self, kind: CatalogKind, data: Record, item_id: UUID | None = None
     ) -> Record | None:
         table, columns = CATALOG_COLUMNS[kind]
-        returning = f"RETURNING id, {', '.join(columns)}"
+        returning = f"RETURNING id, {', '.join((*columns, *CATALOG_READONLY[kind]))}"
         if item_id is None:
             bindings = ", ".join(f":{column}" for column in columns)
             return self._one(
@@ -68,8 +73,17 @@ class AgendaRepository(Repository):
 
     def lock_professional(self, professional: UUID) -> Record | None:
         return self._one(
-            f"SELECT id, active FROM futuranext.agenda_professionals "
+            f"SELECT id, active, commission_bp, product_commission_bp FROM futuranext.agenda_professionals "
             f"WHERE {CURRENT_TENANT} AND id = :id FOR NO KEY UPDATE",
+            **self.scope,
+            id=professional,
+        )
+
+    def professional(self, professional: UUID) -> Record | None:
+        """Leitura sem trava, para quem opera a comanda (o barbeiro não trava o cadastro)."""
+        return self._one(
+            f"SELECT id, active, commission_bp, product_commission_bp FROM futuranext.agenda_professionals "
+            f"WHERE {CURRENT_TENANT} AND id = :id",
             **self.scope,
             id=professional,
         )
@@ -226,6 +240,137 @@ class AgendaRepository(Repository):
             ends_at=ends_at,
         )
 
+    # --- Comanda: pagamento, produtos e estoque -------------------------------------------------
+
+    def lock_slot(self, slot_id: UUID) -> Record | None:
+        return self._one(
+            f"SELECT {SLOT_FIELDS} FROM futuranext.agenda_slots "
+            f"WHERE {CURRENT_TENANT} AND id = :id AND kind = 'appointment' FOR UPDATE",
+            **self.scope,
+            id=slot_id,
+        )
+
+    def items(self, slot_ids: list[UUID]) -> dict[UUID, list[Record]]:
+        grouped: dict[UUID, list[Record]] = {slot_id: [] for slot_id in slot_ids}
+        if not slot_ids:
+            return grouped
+        for row in self._rows(
+            f"SELECT slot_id, {ITEM_FIELDS} FROM futuranext.agenda_slot_items "
+            f"WHERE {CURRENT_TENANT} AND slot_id = ANY(:ids) ORDER BY created_at, id",
+            **self.scope,
+            ids=list(slot_ids),
+        ):
+            grouped[row.pop("slot_id")].append(row)
+        return grouped
+
+    def with_items(self, slot: Record | None) -> Record | None:
+        if slot is not None:
+            slot = {**slot, "items": self.items([slot["id"]])[slot["id"]]}
+        return slot
+
+    def offering_for_sale(self, offering_id: UUID) -> Record | None:
+        return self._one(
+            f"SELECT id, price_cents, active FROM futuranext.agenda_offerings "
+            f"WHERE {CURRENT_TENANT} AND id = :id",
+            **self.scope,
+            id=offering_id,
+        )
+
+    def item_request(self, request_id: UUID) -> Record | None:
+        return self._one(
+            f"SELECT slot_id, offering_id, quantity FROM futuranext.agenda_slot_items "
+            f"WHERE {CURRENT_TENANT} AND request_id = :id",
+            **self.scope,
+            id=request_id,
+        )
+
+    def add_item(self, slot_id: UUID, offering_id: UUID, quantity: int, price: int, request_id: UUID) -> None:
+        self._one(
+            """INSERT INTO futuranext.agenda_slot_items (
+                tenant_id, tool_slug, slot_id, offering_id, quantity, unit_price_cents, request_id
+            ) VALUES (:tenant, :slug, :slot, :offering, :quantity, :price, :request)
+            ON CONFLICT (tenant_id, tool_slug, request_id) DO NOTHING RETURNING id""",
+            **self.scope,
+            slot=slot_id,
+            offering=offering_id,
+            quantity=quantity,
+            price=price,
+            request=request_id,
+        )
+
+    def delete_slot_item(self, slot_id: UUID, item_id: UUID) -> bool:
+        return self._one(
+            f"DELETE FROM futuranext.agenda_slot_items "
+            f"WHERE {CURRENT_TENANT} AND slot_id = :slot AND id = :id RETURNING id",
+            **self.scope,
+            slot=slot_id,
+            id=item_id,
+        ) is not None
+
+    def change_stock(self, offering_id: UUID, change: int) -> Record | None:
+        table, columns = CATALOG_COLUMNS["offering"]
+        return self._one(
+            f"UPDATE futuranext.{table} SET stock_quantity = stock_quantity + :change "
+            f"WHERE {CURRENT_TENANT} AND id = :id "
+            f"RETURNING id, {', '.join((*columns, *CATALOG_READONLY['offering']))}",
+            **self.scope,
+            id=offering_id,
+            change=change,
+        )
+
+    def payment_fees(self) -> dict[str, int]:
+        rows = self._rows(
+            f"SELECT method, fee_bp FROM futuranext.agenda_payment_fees WHERE {CURRENT_TENANT}",
+            **self.scope,
+        )
+        return {row["method"]: row["fee_bp"] for row in rows}
+
+    def save_payment_fees(self, fees: dict[str, int]) -> dict[str, int]:
+        for method, fee in fees.items():
+            self._one(
+                """INSERT INTO futuranext.agenda_payment_fees (tenant_id, tool_slug, method, fee_bp)
+                VALUES (:tenant, :slug, :method, :fee) ON CONFLICT (tenant_id, tool_slug, method)
+                DO UPDATE SET fee_bp = excluded.fee_bp RETURNING method""",
+                **self.scope,
+                method=method,
+                fee=fee,
+            )
+        return self.payment_fees()
+
+    def set_payment(self, slot_id: UUID, payment: Record | None) -> Record | None:
+        values = payment or dict.fromkeys(("payment_method", "payment_fee_bp", "commission_bp",
+                                           "product_commission_bp"))
+        return self._one(
+            f"""UPDATE futuranext.agenda_slots SET status = 'completed',
+                payment_method = :payment_method, payment_fee_bp = :payment_fee_bp,
+                commission_bp = :commission_bp, product_commission_bp = :product_commission_bp,
+                paid_at = CASE WHEN CAST(:payment_method AS text) IS NULL THEN NULL ELSE now() END
+            WHERE {CURRENT_TENANT} AND id = :id RETURNING {SLOT_FIELDS}""",
+            **self.scope,
+            **values,
+            id=slot_id,
+        )
+
+    def closing_rows(self, first: date, last: date) -> list[Record]:
+        """Atendimentos do período (pelo início) que estão concluídos ou deveriam ter sido fechados."""
+        return self._rows(
+            """SELECT slot.id, slot.professional_id, slot.status, slot.starts_at, slot.label,
+                slot.service_price_cents AS service_cents, slot.payment_method, slot.payment_fee_bp,
+                slot.commission_bp, slot.product_commission_bp,
+                coalesce(sum(item.quantity * item.unit_price_cents), 0)::bigint AS products_cents
+            FROM futuranext.agenda_slots slot
+            LEFT JOIN futuranext.agenda_slot_items item ON item.tenant_id = slot.tenant_id
+                AND item.tool_slug = slot.tool_slug AND item.slot_id = slot.id
+            WHERE slot.tenant_id = :tenant AND slot.tool_slug = :slug AND slot.kind = 'appointment'
+                AND slot.starts_at >= :begin AND slot.starts_at < :end
+                AND (slot.status = 'completed'
+                    OR (slot.status IN ('scheduled', 'confirmed') AND slot.starts_at <= now()))
+            GROUP BY slot.id ORDER BY slot.starts_at, slot.id""",
+            **self.scope,
+            begin=day_boundary(first),
+            end=day_boundary(last),
+        )
+
     def occupancy(self, first: date, last: date) -> Record:
         """Ocupação por dia e profissional. O expediente vem das faixas semanais ativas hoje;
         reservado = agendamentos não cancelados (inclui faltas), pelo dia de início."""
@@ -324,12 +469,15 @@ class AgendaRepository(Repository):
             limit=LIST_LIMIT,
         )
         metrics = slots[0] if slots else {}
+        items = self.items([slot["id"] for slot in slots])
+        slots = [{**slot, "items": items[slot["id"]]} for slot in slots]
         return {
             "range_start": first,
             "range_end": last,
             "professionals": self.catalog("professional"),
             "services": self.catalog("service"),
             "offerings": self.catalog("offering"),
+            "payment_fees": self.payment_fees(),
             "hours": self._rows(
                 f"SELECT {HOURS_FIELDS} FROM futuranext.agenda_hours WHERE {CURRENT_TENANT} "
                 "ORDER BY weekday, opens_at, id",

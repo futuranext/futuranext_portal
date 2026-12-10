@@ -411,8 +411,9 @@ Antes de ativar pagamentos reais, configure credenciais e homologue o formato at
 | `0019_barber_bot` | Atendente de IA: contexto `bot_scope` e políticas `bot_*`, fila por cliente (`contact`, lease), `bot_contacts`, `bot_messages`, `bot_bookings`, `bot_preferences`, `bot_profile`, `bot_pending_work` e `bot_prune`. Eventos anteriores ao bot ficam marcados como processados |
 | `0020_barber_notifications` | `bot_notifications` (lembrete antes do horário e resgate de agendamento não confirmado, uma vez cada) e `bot_tenants()` |
 | `0021_cotacao_template` | `cotacao.quotation_template` (template Word da corretora) e chave `quotation_delivery` em `cotacao.settings` (o que o bot envia ao cliente) |
+| `0022_barber_comanda` | Comanda do atendimento: comissão por profissional, taxa por forma de pagamento (`agenda_payment_fees`), pagamento gravado no atendimento, produtos da comanda (`agenda_slot_items`) com baixa de estoque, estoque mínimo e operação da comanda pelo usuário comum (gatilho impede remarcar) |
 
-Head atual `0021_cotacao_template`. A readiness exige revisão exata, runtime `fn_app` e RLS ativo. Ao criar migração, ajuste `Database.ready()` e os testes dependentes da revisão.
+Head atual `0022_barber_comanda`. A readiness exige revisão exata, runtime `fn_app` e RLS ativo. Ao criar migração, ajuste `Database.ready()` e os testes dependentes da revisão.
 
 Migrações publicadas compõem o histórico. Evoluções posteriores recebem revisão nova, aplicada pela imagem que a contém.
 
@@ -607,7 +608,7 @@ migrate current
 migrate heads
 ~~~
 
-Confira revisão atual e head antes de aplicar. No código atual, head `0021_cotacao_template` (publicação em [COTACAO_SEGUROS.md](docs/COTACAO_SEGUROS.md); a `0014` está em [LANCAMENTO_COMERCIAL.md](docs/LANCAMENTO_COMERCIAL.md)). A 0013 cria os papéis `wa_api`/`wa_worker` sem login; ative-os com `python -m app.db_admin setup-whatsapp-roles` (variáveis `WA_API_DB_PASSWORD` e `WA_WORKER_DB_PASSWORD`).
+Confira revisão atual e head antes de aplicar. No código atual, head `0022_barber_comanda` (ainda não publicada; antes `0021_cotacao_template`, publicação em [COTACAO_SEGUROS.md](docs/COTACAO_SEGUROS.md); a `0014` está em [LANCAMENTO_COMERCIAL.md](docs/LANCAMENTO_COMERCIAL.md)). A 0013 cria os papéis `wa_api`/`wa_worker` sem login; ative-os com `python -m app.db_admin setup-whatsapp-roles` (variáveis `WA_API_DB_PASSWORD` e `WA_WORKER_DB_PASSWORD`).
 
 ### Backup antes da migração
 

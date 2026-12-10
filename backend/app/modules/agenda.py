@@ -15,25 +15,34 @@ from ..repository import Record
 from .access import require_tool
 from .agenda_models import (
     ACTIVE_APPOINTMENT_STATES,
+    AGENDA_TZ,
     NEXT_APPOINTMENT_STATES,
+    PAYMENT_METHODS,
     AgendaSlug,
     AppointmentCreate,
     AppointmentUpdate,
     BlockCreate,
+    Closing,
     Conversation,
     Hours,
     HoursCreate,
     HoursInput,
+    ItemCreate,
     Occupancy,
     Offering,
+    OfferingCreate,
     OfferingInput,
+    PaymentFees,
+    PaymentInput,
     Professional,
     ProfessionalInput,
     Service,
     ServiceInput,
     Slot,
     Snapshot,
+    StockChange,
     report_range,
+    slot_amounts,
     week_range,
 )
 from .agenda_repository import AgendaRepository
@@ -55,9 +64,19 @@ def scoped_agenda(
             require_tool(repository, tenant_id, tool_slug, write=write)
             yield AgendaRepository(repository.connection, tenant_id, tool_slug)
     except IntegrityError as error:
-        if getattr(error.orig, "sqlstate", None) != "23P01":
+        state = getattr(error.orig, "sqlstate", None)
+        constraint = getattr(getattr(error.orig, "diag", None), "constraint_name", None)
+        if state == "23514" and constraint == "agenda_offerings_stock_check":
+            raise HTTPException(409, OUT_OF_STOCK) from error
+        if state != "23P01":
             raise
         raise HTTPException(409, "Este período sobrepõe um horário já registrado.") from error
+
+
+OUT_OF_STOCK = (
+    "Estoque insuficiente para este produto. Peça ao administrador para registrar a entrada "
+    "em Cadastros > Produtos."
+)
 
 
 def found(result: Record | None) -> Record:
@@ -190,12 +209,46 @@ def delete_offering(
 def create_offering(
     tenant_id: UUID,
     tool_slug: AgendaSlug,
-    payload: OfferingInput,
+    payload: OfferingCreate,
     identity: CurrentUser,
     database: Data,
 ):
     with scoped_agenda(database, identity, tenant_id, tool_slug, write=True) as agenda:
-        return found(agenda.save_catalog("offering", payload.model_dump()))
+        saved = found(agenda.save_catalog("offering", payload.model_dump(exclude={"stock_quantity"})))
+        if payload.stock_quantity:
+            saved = found(agenda.change_stock(saved["id"], payload.stock_quantity))
+        return saved
+
+
+@router.post("/offerings/{offering_id}/stock", response_model=Offering)
+def change_stock(
+    tenant_id: UUID,
+    tool_slug: AgendaSlug,
+    offering_id: UUID,
+    payload: StockChange,
+    identity: CurrentUser,
+    database: Data,
+):
+    """Entrada de estoque (compra) ou ajuste do saldo. Só o administrador."""
+    with scoped_agenda(database, identity, tenant_id, tool_slug, write=True) as agenda:
+        try:
+            with agenda.connection.begin_nested():
+                return found(agenda.change_stock(offering_id, payload.change))
+        except IntegrityError as error:
+            raise HTTPException(409, "O ajuste deixaria o saldo negativo.") from error
+
+
+@router.put("/payment-fees", response_model=PaymentFees)
+def update_payment_fees(
+    tenant_id: UUID,
+    tool_slug: AgendaSlug,
+    payload: PaymentFees,
+    identity: CurrentUser,
+    database: Data,
+):
+    """Taxa da maquininha de cada forma de pagamento, descontada antes da comissão."""
+    with scoped_agenda(database, identity, tenant_id, tool_slug, write=True) as agenda:
+        return agenda.save_payment_fees(payload.model_dump())
 
 
 @router.patch("/offerings/{offering_id}", response_model=Offering)
@@ -324,30 +377,176 @@ def update_appointment(
     identity: CurrentUser,
     database: Data,
 ):
-    with scoped_agenda(database, identity, tenant_id, tool_slug, write=True) as agenda:
+    reschedule = payload.starts_at is not None
+    with scoped_agenda(database, identity, tenant_id, tool_slug, write=reschedule) as agenda:
         existing = found(agenda.slot(slot_id, "appointment"))
         professional_id = existing["professional_id"]
-        professional = found(agenda.lock_professional(professional_id))
+        reader = agenda.lock_professional if reschedule else agenda.professional
+        professional = found(reader(professional_id))
         current = found(agenda.slot(slot_id, "appointment"))
         old_status = current["status"]
         old_start: datetime = current["starts_at"].astimezone(UTC)
         old_end: datetime = current["ends_at"].astimezone(UTC)
         if payload.starts_at is not None:
             if payload.starts_at == old_start:
-                return current
+                return agenda.with_items(current)
             if old_status not in ACTIVE_APPOINTMENT_STATES or not professional["active"]:
                 raise HTTPException(409, "Este atendimento não pode ser remarcado.")
             new_end = booking_end(agenda, professional_id, payload.starts_at, old_end - old_start)
-            return found(agenda.update_slot(slot_id, "scheduled", payload.starts_at, new_end))
+            return agenda.with_items(found(agenda.update_slot(slot_id, "scheduled", payload.starts_at, new_end)))
 
         status = payload.status
         if status == old_status:
-            return current
+            return agenda.with_items(current)
         if status is None or status not in NEXT_APPOINTMENT_STATES.get(old_status, ()):
             raise HTTPException(409, "A mudança de estado não é permitida.")
         if status in {"completed", "no_show"} and old_start > datetime.now(UTC):
             raise HTTPException(422, "O atendimento ainda não começou.")
-        return found(agenda.update_slot(slot_id, status, old_start, old_end))
+        return agenda.with_items(found(agenda.update_slot(slot_id, status, old_start, old_end)))
+
+
+CLOSED_STATES = frozenset({"cancelled", "no_show"})
+
+
+@router.put("/appointments/{slot_id}/payment", response_model=Slot)
+def register_payment(
+    tenant_id: UUID,
+    tool_slug: AgendaSlug,
+    slot_id: UUID,
+    payload: PaymentInput,
+    identity: CurrentUser,
+    database: Data,
+):
+    """Registra (ou corrige) a forma de pagamento. O atendimento que já começou passa a concluído;
+    a taxa e os percentuais de comissão ficam gravados neste momento."""
+    with scoped_agenda(database, identity, tenant_id, tool_slug) as agenda:
+        current = found(agenda.lock_slot(slot_id))
+        if current["status"] in CLOSED_STATES:
+            raise HTTPException(409, "Atendimento cancelado ou com falta não recebe pagamento.")
+        if current["status"] != "completed" and current["starts_at"] > datetime.now(UTC):
+            raise HTTPException(422, "O atendimento ainda não começou.")
+        professional = found(agenda.professional(current["professional_id"]))
+        payment = {
+            "payment_method": payload.payment_method,
+            "payment_fee_bp": agenda.payment_fees().get(payload.payment_method, 0),
+            "commission_bp": professional["commission_bp"],
+            "product_commission_bp": professional["product_commission_bp"],
+        }
+        return agenda.with_items(found(agenda.set_payment(slot_id, payment)))
+
+
+@router.delete("/appointments/{slot_id}/payment", response_model=Slot)
+def remove_payment(
+    tenant_id: UUID, tool_slug: AgendaSlug, slot_id: UUID, identity: CurrentUser, database: Data,
+):
+    """Desfaz o registro do pagamento; o atendimento continua concluído."""
+    with scoped_agenda(database, identity, tenant_id, tool_slug) as agenda:
+        current = found(agenda.lock_slot(slot_id))
+        if current["payment_method"] is None:
+            return agenda.with_items(current)
+        return agenda.with_items(found(agenda.set_payment(slot_id, None)))
+
+
+@router.post("/appointments/{slot_id}/items", response_model=Slot, status_code=201)
+def add_item(
+    tenant_id: UUID,
+    tool_slug: AgendaSlug,
+    slot_id: UUID,
+    payload: ItemCreate,
+    identity: CurrentUser,
+    database: Data,
+):
+    """Lança um produto na comanda e debita o estoque (se o produto controla estoque)."""
+    with scoped_agenda(database, identity, tenant_id, tool_slug) as agenda:
+        current = found(agenda.lock_slot(slot_id))
+        prior = agenda.item_request(payload.request_id)
+        if prior is not None:
+            if (prior["slot_id"], prior["offering_id"], prior["quantity"]) != (
+                slot_id, payload.offering_id, payload.quantity
+            ):
+                raise HTTPException(409, "O identificador desta solicitação já foi usado.")
+            return agenda.with_items(current)
+        if current["status"] in CLOSED_STATES:
+            raise HTTPException(409, "Atendimento cancelado ou com falta não recebe produtos.")
+        offering = found(agenda.offering_for_sale(payload.offering_id))
+        if not offering["active"]:
+            raise HTTPException(409, "Selecione um produto ativo.")
+        agenda.add_item(slot_id, payload.offering_id, payload.quantity, offering["price_cents"], payload.request_id)
+        return agenda.with_items(current)
+
+
+@router.delete("/appointments/{slot_id}/items/{item_id}", response_model=Slot)
+def delete_slot_item(
+    tenant_id: UUID,
+    tool_slug: AgendaSlug,
+    slot_id: UUID,
+    item_id: UUID,
+    identity: CurrentUser,
+    database: Data,
+):
+    """Remove o produto da comanda e devolve a quantidade ao estoque."""
+    with scoped_agenda(database, identity, tenant_id, tool_slug) as agenda:
+        current = found(agenda.lock_slot(slot_id))
+        if not agenda.delete_slot_item(slot_id, item_id):
+            raise HTTPException(404, "Recurso indisponível.")
+        return agenda.with_items(current)
+
+
+@router.get("/closing", response_model=Closing)
+def closing(
+    tenant_id: UUID,
+    tool_slug: AgendaSlug,
+    identity: CurrentUser,
+    database: Data,
+    begin: Annotated[date | None, Query(alias="from")] = None,
+    finish: Annotated[date | None, Query(alias="to")] = None,
+):
+    """Fechamento do período (fim exclusivo; padrão: hoje): totais por forma de pagamento e
+    comissão por profissional. Só o administrador."""
+    with scoped_agenda(database, identity, tenant_id, tool_slug, write=True) as agenda:
+        today = datetime.now(AGENDA_TZ).date()
+        try:
+            first, last = report_range(begin or today, finish or (begin or today) + timedelta(days=1))
+        except (ValueError, OverflowError) as error:
+            raise HTTPException(422, "Escolha um período de 1 a 366 dias.") from error
+        rows = agenda.closing_rows(first, last)
+        methods = {method: dict.fromkeys(
+            ("appointments", "service_cents", "products_cents", "fee_cents"), 0) for method in PAYMENT_METHODS}
+        people: dict[UUID, dict[str, int]] = {}
+        pending = []
+        for row in rows:
+            if row["payment_method"] is None:
+                pending.append(row)
+                continue
+            amounts = slot_amounts(row["service_cents"], row["products_cents"], row["payment_fee_bp"],
+                                   row["commission_bp"], row["product_commission_bp"])
+            method = methods[row["payment_method"]]
+            person = people.setdefault(row["professional_id"], dict.fromkeys(
+                ("appointments", "service_cents", "products_cents", "fee_cents",
+                 "service_commission_cents", "product_commission_cents"), 0))
+            for target in (method, person):
+                target["appointments"] += 1
+                target["service_cents"] += row["service_cents"]
+                target["products_cents"] += row["products_cents"]
+                target["fee_cents"] += amounts["fee_cents"]
+            person["service_commission_cents"] += amounts["service_commission_cents"]
+            person["product_commission_cents"] += amounts["product_commission_cents"]
+        return {
+            "range_start": first,
+            "range_end": last,
+            "professionals": agenda.catalog("professional"),
+            "methods": [
+                {"method": key, **value,
+                 "net_cents": value["service_cents"] + value["products_cents"] - value["fee_cents"]}
+                for key, value in methods.items()
+            ],
+            "by_professional": [
+                {"professional_id": key, **value,
+                 "commission_cents": value["service_commission_cents"] + value["product_commission_cents"]}
+                for key, value in people.items()
+            ],
+            "pending": pending,
+        }
 
 
 @router.post("/blocks", response_model=Slot, status_code=201)

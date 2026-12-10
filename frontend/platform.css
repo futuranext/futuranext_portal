@@ -171,11 +171,30 @@ p { overflow-wrap: anywhere; }
 .board-slot.completed, .board-key.completed { background: #e5e7eb; border-color: #6b7280; color: #374151; }
 .board-slot.no_show, .board-key.no_show { background: #fee2e2; border-color: #dc2626; color: #7f1d1d; }
 .board-slot.blocked, .board-key.blocked { background: #fef3c7; border-color: #d97706; color: #78350f; }
+button.board-slot { text-align: left; font: inherit; font-size: .86rem; cursor: pointer; min-width: 0; }
+button.board-slot:hover { filter: brightness(.96); box-shadow: 0 2px 6px rgb(0 0 0 / .18); }
+button.board-slot:focus-visible { outline: 3px solid var(--green-dark); outline-offset: 1px; }
+.board-slot.selected { outline: 3px solid var(--ink); outline-offset: 1px; }
+.board-slot small { font-size: .74rem; font-weight: 700; }
+.board-head strong { font-size: 1.02rem; }
 .board-now { z-index: 4; height: 0; border-top: 2px solid #dc2626; align-self: start; pointer-events: none; }
 .board-legend { display: flex; flex-wrap: wrap; gap: .5rem; margin: 0; }
 .board-key { padding: .15rem .5rem; border-radius: 999px; font-size: .78rem; border-left: 4px solid; }
 .board-key.free { background: #fff; border: 1px solid var(--border); }
 .board-key.closed { background: #eceeed; border-color: #b8bfbb; }
+
+/* Agenda com mais espaço: a página da ferramenta usa a largura da tela. */
+body.wide-tool .workspace-wrap { width: min(100% - 2rem, 112rem); }
+body.wide-tool .workspace-layout { grid-template-columns: 10rem minmax(0, 1fr); }
+
+/* Comanda do atendimento */
+.comanda { border: 2px solid var(--green-dark); scroll-margin-top: 1rem; }
+.comanda h3 { margin: .6rem 0 0; font-size: 1.02rem; }
+.comanda-item { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem 1rem; padding: .45rem .7rem; border: 1px solid var(--border); border-radius: 8px; background: var(--paper); }
+.comanda-item span { flex: 1 1 12rem; }
+.comanda-item .button { min-height: 2.2rem; padding: .3rem .7rem; }
+.stock-alert { border: 2px solid #d97706; background: #fffbeb; }
+.stock-alert ul { margin: 0; padding-left: 1.2rem; }
 
 /* Relatório de ocupação da agenda */
 .report-filters { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }

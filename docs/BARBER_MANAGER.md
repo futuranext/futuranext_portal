@@ -342,3 +342,38 @@ As capacidades seguem o fluxo: sem `confirmar_agendamento` em nenhuma etapa, o b
 | D6 | Número compartilhado | Não vai acontecer; cada empresa terá o próprio número |
 | D7 | Escopo do MVP | Seguir a seção 12 — confirmar se houver ajuste |
 | D8 | Bot no Droplet ou no cliente | Na própria aplicação (mesma decisão de D2) |
+
+## 15. Novas regras pedidas em 10/12/2026 (proposta e decisões)
+
+Cinco pedidos do usuário, agrupados em três fases. Cada fase é publicada separadamente.
+
+| # | Pedido | Decisão (10/12/2026) |
+| --- | --- | --- |
+| R1 | Forma de pagamento por agendamento, com reflexo na comissão; mudar situação e pagamento clicando no horário da agenda; agenda maior na tela | Cada barbeiro tem % de comissão. Cada forma de pagamento tem a taxa da maquininha. **A comissão é calculada sobre o valor já sem a taxa.** |
+| R2 | Bloqueio de cliente que agenda e falta | **Manual + alerta:** o administrador bloqueia e desbloqueia; o sistema conta as faltas e destaca quem passou do limite configurado. Cliente bloqueado que pede horário pelo WhatsApp é **passado para a equipe** com mensagem configurável |
+| R3 | Entender áudio dos clientes e responder sempre em texto | Transcrição (OpenAI) antes da IA; resposta só em texto |
+| R4 | Plano mensal e anual da FuturaNext para a barbearia; adicional por profissional a partir do 3º mês | Mensal (ex.: R$ 59,90 com 1 profissional) e anual (ex.: R$ 600,00), valores configuráveis. Profissional extra: mensal (ex.: R$ 15,00) a partir do 3º mês; no anual, **valor anual próprio por profissional extra** (configurável), cobrado na renovação ou proporcional quando adicionado no meio do ano |
+| R5 | Produtos na comanda do agendamento, com baixa do estoque e aviso do que comprar | Produto com saldo e estoque mínimo; item lançado na comanda debita o saldo; a aba de produtos destaca o que está abaixo do mínimo |
+
+### Fases
+
+1. **Comanda do atendimento (R1 + R5):** clicar no atendimento do quadro abre a comanda: situação, forma de pagamento, produtos consumidos, total e comissão. Taxas por forma de pagamento e % de comissão por barbeiro (serviço e produto) nos Cadastros. Saldo, mínimo e entrada de estoque nos produtos. Aba **Fechamento** com totais por forma de pagamento e por barbeiro. Quadro maior.
+2. **Clientes (R2 + R3):** telefone opcional no agendamento manual (necessário para identificar o cliente), lista de clientes com faltas, bloqueio, regra no bot, transcrição de áudio.
+3. **Cobrança (R4):** planos mensal/anual no Asaas (`cycle` MONTHLY/YEARLY) com adicional por profissional e carência de 2 meses.
+
+### Regras da comanda (fase 1)
+
+- Formas de pagamento fixas: dinheiro, Pix, débito e crédito. A taxa de cada uma é configurada pelo administrador (padrão 0%).
+- Ao registrar o pagamento, o atendimento passa a **Concluído** (se já começou) e a comanda guarda a forma, a taxa e os percentuais de comissão daquele momento. Mudar a taxa ou o % depois não altera o histórico.
+- Comissão do serviço = (preço do serviço − taxa) × % do barbeiro. Comissão de produtos = (valor dos produtos − taxa) × % de produto do barbeiro (padrão 0%).
+- Produtos podem ser lançados enquanto o atendimento não estiver cancelado ou como falta. O lançamento debita o saldo na mesma transação; sem saldo suficiente, o lançamento é recusado. Remover o item devolve o saldo. Produto pode ser marcado como "sem controle de estoque".
+- **Quem faz o quê:** qualquer usuário da empresa com acesso à ferramenta (o barbeiro) muda a situação, registra o pagamento e lança produtos. Cadastros, taxas, comissões, estoque, remarcação e bloqueio de horário continuam só com o administrador. O banco garante isso (gatilho na tabela de agendamentos).
+
+### Fase 1 desenvolvida (10/12/2026, migração `0022_barber_comanda`, ainda não publicada)
+
+- **Agenda:** quadro maior (linhas de 2 rem, colunas de 13 rem, página usa a largura da tela). Clicar no atendimento abre a **Comanda** abaixo do quadro; a lista também tem "Abrir comanda".
+- **Comanda:** confirmar, concluir sem pagamento, registrar falta, cancelar; lançar e remover produtos; registrar, alterar ou desfazer a forma de pagamento; totais com taxa e comissão.
+- **API (todas sob `/api/v1/tenants/{id}/tools/{barbearia|clinica}/agenda`):** `PUT /appointments/{id}/payment`, `DELETE /appointments/{id}/payment`, `POST /appointments/{id}/items` (com `request_id`), `DELETE /appointments/{id}/items/{item}`, `PUT /payment-fees`, `POST /offerings/{id}/stock`, `GET /closing?from&to` (fim exclusivo, padrão hoje; só administrador). `PATCH /appointments/{id}` com `status` passou a valer para o usuário comum; com `starts_at` continua só do administrador.
+- **Cadastros:** comissão de serviços e de produtos no profissional; saldo inicial, estoque mínimo, controle de estoque e entrada/ajuste no produto; taxas das formas de pagamento. Produtos já existentes ficam **sem controle de estoque** até o administrador ligar e informar o saldo. Produtos com saldo menor ou igual ao mínimo aparecem em "Produtos para comprar" e no nome da aba ("Cadastros · N para comprar").
+- **Fechamento** (aba só do administrador): recebido, taxas, líquido e comissões; tabela por forma de pagamento, comissão por barbeiro, pendências (atendimentos que já começaram sem forma de pagamento); planilha CSV e impressão.
+- **Testes:** `backend/tests/test_barber_comanda_postgres.py` (regra da comissão, baixa e devolução de estoque, idempotência, permissões do barbeiro, gatilho no banco, fechamento e pendências).
