@@ -55,6 +55,10 @@ DEFAULT_RESCUE = (
     "{{atendimento.profissional}} em {{atendimento.data}} às {{atendimento.horario}} e não chegamos "
     "a confirmar. Quer que eu confirme? É só responder sim. Se preferir outro horário, me diga."
 )
+DEFAULT_RESUME = (
+    "Olá, {{cliente.nome}}! Ainda está por aí? Podemos continuar o seu atendimento de onde paramos: "
+    "é só responder aqui."
+)
 PLACEHOLDER = re.compile(r"\{\{\s*([^{}]*?)\s*\}\}")
 
 StepId = Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]{1,39}$")]
@@ -91,7 +95,10 @@ class Rules(Input):
     lembrete_ativo: bool = True
     lembrete_minutos_antes: int = Field(60, ge=15, le=1440)
     resgate_ativo: bool = True
-    resgate_apos_minutos: int = Field(30, ge=10, le=720)
+    resgate_apos_minutos: int = Field(10, ge=10, le=720)
+    # Retomada: o cliente parou de responder a uma pergunta do assistente antes de confirmar.
+    retomada_ativa: bool = True
+    retomada_apos_minutos: int = Field(10, ge=5, le=720)
     # Regra de segurança: não pode ser desligada pela configuração comercial.
     confirmacao_explicita: Literal[True] = True
     horario_atendimento_humano: Text = ""
@@ -135,6 +142,7 @@ class Messages(Input):
     ia_indisponivel: Text
     lembrete: Text = DEFAULT_REMINDER
     resgate: Text = DEFAULT_RESCUE
+    retomada: Text = DEFAULT_RESUME
 
 
 class Flow(Input):

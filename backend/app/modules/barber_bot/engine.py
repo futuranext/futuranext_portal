@@ -14,7 +14,7 @@ import httpx
 
 from ...database import Database
 from ..bot_channel import unseal
-from ..tool_flow import DEFAULT_REMINDER, DEFAULT_RESCUE
+from ..tool_flow import DEFAULT_REMINDER, DEFAULT_RESCUE, DEFAULT_RESUME
 from .llm import LLMProvider, LLMUnavailable, Transcriber, TranscriptionUnavailable
 from .prompt import system_prompt
 from .sender import MediaUnavailable, SendFailed, fetch_audio, send_text
@@ -55,6 +55,11 @@ def clean(text: str) -> str:
     text = re.sub(r"\*+", "", str(text or ""))
     text = re.sub(r"[ \t]+\n", "\n", text)
     return re.sub(r"\n{3,}", "\n\n", text).strip()
+
+
+def asks(text: str) -> bool:
+    """A mensagem termina numa pergunta (emojis e espaços no fim não contam)."""
+    return re.sub(r"[^\w?.!,;:)]+$", "", text or "").endswith("?")
 
 
 def personal(text: str, name: str | None) -> str:
@@ -273,7 +278,7 @@ class Engine:
 
     def notify(self, tenant_id: UUID) -> dict[str, int]:
         """Envia lembretes e resgates devidos de uma empresa. Cada um no máximo uma vez."""
-        counts = {"lembrete": 0, "resgate": 0}
+        counts = {"lembrete": 0, "resgate": 0, "retomada": 0}
         now = self.clock()
         with self.store(tenant_id) as store:
             if not store.enabled():
@@ -285,8 +290,10 @@ class Engine:
             rules, texts = flow.get("regras") or {}, flow.get("mensagens") or {}
             reminders = (store.due_reminders(int(rules.get("lembrete_minutos_antes") or 60))
                          if rules.get("lembrete_ativo", True) else [])
-            rescues = (store.abandoned(int(rules.get("resgate_apos_minutos") or 30))
+            rescues = (store.abandoned(int(rules.get("resgate_apos_minutos") or 10))
                        if rules.get("resgate_ativo", True) else [])
+            stalled = (store.stalled(int(rules.get("retomada_apos_minutos") or 10))
+                       if rules.get("retomada_ativa", True) else [])
             notice = store.rules().minimum_notice_minutes
         company = profile.get("empresa") or ""
 
@@ -326,6 +333,14 @@ class Engine:
             pending["expira"] = (now + timedelta(hours=1)).isoformat()
             if self._notify_one(tenant_id, channel, item["phone"], "resgate", ref, text, pending=pending):
                 counts["resgate"] += 1
+
+        for item in stalled:
+            if not asks(item["body"]):
+                continue  # o assistente não fez pergunta (despedida, agradecimento): nada a retomar
+            values = {"empresa.nome": company, "cliente.nome": item["name"] or ""}
+            text = personal(render(texts.get("retomada") or DEFAULT_RESUME, values), item["name"])
+            if self._notify_one(tenant_id, channel, item["phone"], "resgate", f"conversa:{item['message_id']}", text):
+                counts["retomada"] += 1
         if any(counts.values()):
             log("notified", tenant=tenant_id, **counts)
         return counts

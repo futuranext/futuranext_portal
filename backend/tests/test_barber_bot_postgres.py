@@ -498,12 +498,12 @@ def test_reminder_goes_once_before_the_appointment(bot: Bot) -> None:
         booking(50, 180)    # dentro da próxima hora, marcado há 3 h: lembra
         booking(15, 5)      # marcado agora há pouco para daqui a 15 min: não lembra
         booking(180, 600)   # daqui a 3 h: ainda não
-    assert bot.engine.notify(bot.tenant) == {"lembrete": 1, "resgate": 0}
+    assert bot.engine.notify(bot.tenant) == {"lembrete": 1, "resgate": 0, "retomada": 0}
     reminder = bot.sent[-1]["message"]
     assert reminder.startswith("Olá, Ana! Passando para lembrar do seu horário hoje às")
     assert "AA Corte" in reminder and "*" not in reminder
     assert bot.sent[-1]["idempotency_key"].startswith("lembrete:")
-    assert bot.engine.notify(bot.tenant) == {"lembrete": 0, "resgate": 0}
+    assert bot.engine.notify(bot.tenant) == {"lembrete": 0, "resgate": 0, "retomada": 0}
     assert messages(bot)[-1] == ("bot", reminder)
 
 
@@ -520,7 +520,7 @@ def test_abandoned_booking_gets_a_single_rescue_and_yes_confirms(bot: Bot) -> No
     with bot.platform.owner.begin() as connection:
         connection.execute(text("UPDATE futuranext.bot_contacts SET last_inbound_at = now() - interval '40 minutes' "
                                 "WHERE tenant_id = :t"), {"t": bot.tenant})
-    assert bot.engine.notify(bot.tenant) == {"lembrete": 0, "resgate": 1}
+    assert bot.engine.notify(bot.tenant) == {"lembrete": 0, "resgate": 1, "retomada": 0}
     rescue = bot.sent[-1]["message"]
     assert rescue.startswith("Olá, Caio! Você estava agendando AA Corte com Pedro")
     assert "às 15:00" in rescue and "responder sim" in rescue
@@ -555,6 +555,59 @@ def test_rescue_is_skipped_when_the_chosen_time_is_too_close(bot: Bot) -> None:
                    (SELECT state FROM futuranext.bot_contacts WHERE tenant_id = :t) AS state"""),
             {"t": bot.tenant}).one()
     assert row.status == "skipped" and "pendente" not in row.state
+
+
+def idle(bot: Bot, minutes: int) -> None:
+    """Recua no tempo a conversa inteira, como se o cliente estivesse calado há `minutes`."""
+    with bot.platform.owner.begin() as connection:
+        connection.execute(text(
+            "UPDATE futuranext.bot_messages SET created_at = created_at - make_interval(mins => :m) "
+            "WHERE tenant_id = :t"), {"t": bot.tenant, "m": minutes})
+        connection.execute(text(
+            "UPDATE futuranext.bot_contacts SET last_inbound_at = last_inbound_at - make_interval(mins => :m) "
+            "WHERE tenant_id = :t"), {"t": bot.tenant, "m": minutes})
+
+
+def test_stalled_conversation_gets_a_single_nudge(bot: Bot) -> None:
+    bot.llm.steps = [call("salvar_nome_cliente", nome="Léo"),
+                     say("Tem preferência por algum barbeiro? 💈")]
+    bot.receive("Quero cortar amanhã")
+    assert bot.engine.notify(bot.tenant)["retomada"] == 0  # ainda dentro dos 10 minutos
+    idle(bot, 11)
+    assert bot.engine.notify(bot.tenant) == {"lembrete": 0, "resgate": 0, "retomada": 1}
+    nudge = bot.sent[-1]["message"]
+    assert nudge.startswith("Olá, Léo! Ainda está por aí?")
+    assert bot.sent[-1]["idempotency_key"].startswith("resgate:conversa:")
+    assert messages(bot)[-1] == ("bot", nudge)
+    idle(bot, 60)
+    assert bot.engine.notify(bot.tenant)["retomada"] == 0  # uma chamada por pausa, sem insistir
+
+    # O cliente responde, a conversa segue e para de novo: nova chamada única.
+    bot.llm.steps = [say("Qual horário prefere?")]
+    bot.receive("Com o Pedro")
+    idle(bot, 11)
+    assert bot.engine.notify(bot.tenant)["retomada"] == 1
+    assert bot.engine.notify(bot.tenant)["retomada"] == 0
+
+
+def test_no_nudge_after_goodbye_or_with_the_team(bot: Bot) -> None:
+    bot.llm.steps = [say("Por nada! Até mais.")]
+    bot.receive("Obrigado")
+    idle(bot, 30)
+    assert bot.engine.notify(bot.tenant)["retomada"] == 0  # o assistente não perguntou nada
+
+    bot.llm.steps = [say("Posso ajudar em algo mais?")]
+    bot.receive("Valeu")
+    with bot.platform.owner.begin() as connection:
+        connection.execute(text("UPDATE futuranext.bot_contacts SET mode = 'human' WHERE tenant_id = :t"),
+                           {"t": bot.tenant})
+    idle(bot, 30)
+    assert bot.engine.notify(bot.tenant)["retomada"] == 0  # conversa com a equipe
+
+    with bot.platform.owner.begin() as connection:
+        connection.execute(text("UPDATE futuranext.bot_contacts SET mode = 'bot' WHERE tenant_id = :t"),
+                           {"t": bot.tenant})
+    assert bot.engine.notify(bot.tenant)["retomada"] == 1  # de volta ao assistente, a pausa é chamada
 
 
 AUDIO = {"type": "audio", "seconds": 5, "mimetype": "audio/ogg; codecs=opus"}

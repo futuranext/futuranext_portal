@@ -271,6 +271,40 @@ class BotStore(Repository):
             **self.scope, after=after_minutes,
         )
 
+    def stalled(self, after_minutes: int) -> list[Record]:
+        """Conversas em que a última mensagem é do assistente, há `after_minutes`, sem resposta.
+
+        Fica de fora: conversa com a equipe, agendamento já preparado (esse tem o resgate próprio),
+        mensagem automática (lembrete, resgate ou retomada: no máximo uma chamada por pausa),
+        cliente que agendou na última mensagem dele e conversa fora da janela de 24 h do WhatsApp.
+        Quem decide se a mensagem do assistente é uma pergunta é o motor.
+        """
+        return self._rows(
+            """SELECT contact.phone, contact.name, last.id AS message_id, last.body
+            FROM futuranext.bot_contacts contact
+            CROSS JOIN LATERAL (SELECT message.id, message.author, message.body, message.event_id,
+                    message.created_at
+                FROM futuranext.bot_messages message
+                WHERE message.tenant_id = contact.tenant_id AND message.tool_slug = contact.tool_slug
+                    AND message.phone = contact.phone
+                ORDER BY message.id DESC LIMIT 1) last
+            WHERE contact.tenant_id = :tenant AND contact.tool_slug = :tool AND contact.mode = 'bot'
+                AND contact.state -> 'pendente' IS NULL
+                AND contact.last_inbound_at > now() - interval '20 hours'
+                AND last.author = 'bot'
+                AND last.created_at < now() - make_interval(mins => :after)
+                AND last.created_at > contact.last_inbound_at
+                AND coalesce(last.event_id, '') !~ '^(lembrete|resgate):'
+                AND NOT EXISTS (SELECT FROM futuranext.bot_bookings booking
+                    WHERE booking.tenant_id = contact.tenant_id AND booking.tool_slug = contact.tool_slug
+                        AND booking.phone = contact.phone AND booking.created_at >= contact.last_inbound_at)
+                AND NOT EXISTS (SELECT FROM futuranext.bot_notifications sent
+                    WHERE sent.tenant_id = contact.tenant_id AND sent.tool_slug = contact.tool_slug
+                        AND sent.kind = 'resgate' AND sent.ref = 'conversa:' || last.id)
+            ORDER BY last.created_at LIMIT 50""",
+            **self.scope, after=after_minutes,
+        )
+
     def claim_notification(self, phone: str, kind: str, ref: str) -> bool:
         """Registra o envio antes de enviar: se já existe, não envia de novo (no máximo uma vez)."""
         return bool(self._rows(
