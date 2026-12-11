@@ -40,6 +40,7 @@ AUDIO_EMPTY = "[Áudio] (áudio sem fala reconhecível; peça para o cliente esc
 MAX_AUDIO_SECONDS = 300
 BLOCKED_REASON = "Cliente bloqueado"
 BLOCKED_TEXT = "Olá! Uma pessoa da nossa equipe vai continuar seu atendimento por aqui."
+AI_DOWN_TEXT = "Estamos com instabilidade no atendimento automático. Uma pessoa da equipe vai responder em breve."
 
 
 @dataclass
@@ -212,8 +213,7 @@ class Engine:
                 log("llm_retry", tenant=tenant_id, attempt=attempts, error=str(error))
                 return "llm_retry"
             # A IA não respondeu: avisa o cliente uma vez e passa a conversa para a equipe.
-            reply = (flow.get("mensagens") or {}).get("ia_indisponivel") or \
-                "Estamos com instabilidade no atendimento automático. Uma pessoa da equipe vai responder em breve."
+            reply = (flow.get("mensagens") or {}).get("ia_indisponivel") or AI_DOWN_TEXT
             turn.transferred = "IA indisponível"
             with self.store(tenant_id) as store:
                 store.update_contact(phone, mode="human", mode_reason="IA indisponível", mode_changed_at=now)
@@ -381,10 +381,16 @@ class Engine:
     # --- Conversa com a IA ------------------------------------------------------------------------
 
     @staticmethod
-    def _history(history: list[dict[str, Any]]) -> list[dict[str, str]]:
-        """Histórico no formato de chat; mensagens seguidas do mesmo lado viram uma só."""
+    def _history(history: list[dict[str, Any]], notices: frozenset[str] = frozenset()) -> list[dict[str, str]]:
+        """Histórico no formato de chat; mensagens seguidas do mesmo lado viram uma só.
+
+        Avisos automáticos de falha (`notices`) não foram escritos pela IA: se ficassem no histórico,
+        ela passaria a repeti-los como resposta.
+        """
         result: list[dict[str, str]] = []
         for item in history:
+            if item["author"] == "bot" and clean(item["body"]) in notices:
+                continue
             role = "user" if item["author"] == "cliente" else "assistant"
             text = item["body"] if item["author"] != "equipe" else f"[Equipe da barbearia] {item['body']}"
             if result and result[-1]["role"] == role:
@@ -395,10 +401,16 @@ class Engine:
             result.pop(0)
         return result
 
+    @staticmethod
+    def _notices(flow: dict[str, Any]) -> frozenset[str]:
+        """Textos que o sistema envia sozinho quando a IA falha."""
+        configured = (flow.get("mensagens") or {}).get("ia_indisponivel")
+        return frozenset(clean(text) for text in (AI_DOWN_TEXT, configured) if text)
+
     def _converse(self, turn: Turn, company: str, history: list[dict[str, Any]]) -> str:
         toolbox = Toolbox(turn)
         messages: list[dict[str, Any]] = [{"role": "system", "content": system_prompt(turn, company)},
-                                          *self._history(history)]
+                                          *self._history(history, self._notices(turn.flow))]
         tools = toolbox.definitions()
         for _ in range(MAX_TOOL_ROUNDS):
             completion = self.llm.complete(messages, tools)

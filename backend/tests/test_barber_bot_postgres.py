@@ -306,6 +306,16 @@ def test_ai_outage_retries_then_hands_over_to_the_team(bot: Bot) -> None:
     # A mensagem do cliente foi gravada uma única vez apesar das tentativas.
     assert [author for author, _ in messages(bot)] == ["cliente", "bot"]
 
+    # Devolvida ao assistente, a IA não vê o aviso de falha como se fosse fala dela (senão o repete).
+    with bot.platform.owner.begin() as connection:
+        connection.execute(text("UPDATE futuranext.bot_contacts SET mode = 'bot' WHERE tenant_id = :t"),
+                           {"t": bot.tenant})
+    bot.llm.steps = [say("Olá! Como posso ajudar?")]
+    assert bot.receive("Oi de novo") == "replied"
+    history = bot.llm.seen[-1][1:]
+    assert [m["role"] for m in history] == ["user"]
+    assert "instabilidade" not in json.dumps(history, ensure_ascii=False)
+
 
 def test_opt_out_disabled_bot_and_stale_messages_get_no_reply(bot: Bot) -> None:
     assert bot.receive("SAIR") == "opt_out"
