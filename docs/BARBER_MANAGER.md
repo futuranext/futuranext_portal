@@ -383,7 +383,9 @@ Cinco pedidos do usuário, agrupados em três fases. Cada fase é publicada sepa
 - A pedido do usuário, a comanda abre numa **janela própria do atendimento** (sobre a agenda), ao clicar no atendimento no quadro ou em "Abrir comanda" na lista; fecha com o botão Fechar ou Esc.
 - A situação pode ser corrigida em qualquer atendimento: concluído → falta ou cancelado; falta → concluído ou cancelado; cancelado → concluído ou falta (só depois do horário de início). Ao virar falta ou cancelado, o pagamento é desfeito e os produtos voltam ao estoque; a tela avisa antes de confirmar.
 
-### Fase 2 desenvolvida (11/12/2026, migração `0023_barber_clients`, ainda não publicada)
+### Fase 2 publicada (11/12/2026, migração `0023_barber_clients`, commit d1c3ec8)
+
+Publicada com as imagens `futuranext-api:d1c3ec8` e `futuranext-whatsapp:d1c3ec8` (antes `futuranext-whatsapp:04aa834`). Backup em `/opt/futuranext/deploy-d1c3ec8.zh5Ikw`. Falta confirmar o áudio com uma mensagem de voz real.
 
 **Clientes e bloqueio (R2)**
 - O cliente é reconhecido pelo **telefone** (`agenda_slots.client_phone`): o bot grava o número do WhatsApp em cada agendamento (a migração copia o telefone dos agendamentos antigos do bot); no agendamento manual o telefone é opcional, e o administrador pode informar ou corrigir o telefone na janela do atendimento. Formato: só dígitos com DDI (`(11) 98888-7777` → `5511988887777`).
