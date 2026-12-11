@@ -378,7 +378,7 @@ Cinco pedidos do usuário, agrupados em três fases. Cada fase é publicada sepa
 - **Fechamento** (aba só do administrador): recebido, taxas, líquido e comissões; tabela por forma de pagamento, comissão por barbeiro, pendências (atendimentos que já começaram sem forma de pagamento); planilha CSV e impressão.
 - **Testes:** `backend/tests/test_barber_comanda_postgres.py` (regra da comissão, baixa e devolução de estoque, idempotência, permissões do barbeiro, gatilho no banco, fechamento e pendências).
 
-### Ajuste de 11/12/2026: comanda em janela e correção da situação
+### Ajuste de 11/12/2026: comanda em janela e correção da situação (publicado em 11/12/2026, API `futuranext-api:11c7114`, sem migração; backup em `/opt/futuranext/deploy-11c7114.MFYX1h`)
 
 - A pedido do usuário, a comanda abre numa **janela própria do atendimento** (sobre a agenda), ao clicar no atendimento no quadro ou em "Abrir comanda" na lista; fecha com o botão Fechar ou Esc.
 - A situação pode ser corrigida em qualquer atendimento: concluído → falta ou cancelado; falta → concluído ou cancelado; cancelado → concluído ou falta (só depois do horário de início). Ao virar falta ou cancelado, o pagamento é desfeito e os produtos voltam ao estoque; a tela avisa antes de confirmar.
