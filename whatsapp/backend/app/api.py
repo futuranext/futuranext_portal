@@ -295,6 +295,7 @@ async def opt_out(body: OptOut, request: Request):
 def message_public(rt, doc):
     content = (rt.unseal(doc['content']) if doc.get('content') and doc['content_expires_at'] > now()
                else {'phone': '', 'message': '[Conteúdo expirado]'})
+    content.pop('media_ref', None)  # chaves de download do WhatsApp não saem da API
     return {'id': str(doc['id']), 'instance_id': str(doc['instance_id']), 'direction': doc['direction'],
             'kind': doc.get('kind', 'text'), 'status': doc['status'], 'created_at': doc['created_at'],
             'error_code': doc.get('error_code'), 'provider_message_id': doc.get('provider_message_id'), **content}
@@ -426,6 +427,33 @@ async def message_status(message_id: str, request: Request):
     if not doc:
         fail(404, 'NOT_FOUND', 'Mensagem não encontrada.')
     return message_public(rt, doc)
+
+
+MAX_MEDIA_BASE64 = 22 * 1024 * 1024
+
+
+@router.get('/inbound-media', tags=['Mensagens'])
+async def inbound_media(request: Request, instance_id: str = Query(..., max_length=64),
+                        message_id: str = Query(..., min_length=1, max_length=200)):
+    """Áudio de uma mensagem recebida (base64), para o bot transcrever. Só áudio, por até 30 dias."""
+    rt, user, instance = await owned(request, 'messages:read', instance_id)
+    async with rt.db.tx(user.tenant_id) as conn:
+        doc = await fetch_one(conn, '''
+            SELECT content, content_expires_at FROM whatsapp.messages WHERE tenant_id = %s AND instance_id = %s
+              AND provider_message_id = %s AND direction = 'inbound' AND expires_at > now()''',
+            (user.tenant_id, instance['id'], message_id))
+    content = rt.unseal(doc['content']) if doc and doc.get('content') and doc['content_expires_at'] > now() else {}
+    media, reference = content.get('media') or {}, content.get('media_ref')
+    if media.get('type') != 'audio' or not reference:
+        fail(404, 'NOT_FOUND', 'Áudio não encontrado.')
+    try:
+        data = await rt.provider.media(instance['provider_ref'], reference)
+    except ProviderError as exc:
+        fail(503 if exc.retryable else 502, 'MEDIA_UNAVAILABLE', 'Não foi possível baixar o áudio agora.')
+    if len(data['base64']) > MAX_MEDIA_BASE64:
+        fail(413, 'MEDIA_TOO_LARGE', 'Áudio grande demais.')
+    return {'mimetype': data['mimetype'] or media.get('mimetype') or 'audio/ogg', 'base64': data['base64'],
+            'seconds': media.get('seconds', 0)}
 
 
 def label_public(doc):

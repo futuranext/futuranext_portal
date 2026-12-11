@@ -148,6 +148,20 @@ class EvolutionProvider(WhatsAppProvider):
         phone = str(value or '').split('@')[0].split(':')[0]
         return phone if phone.isdigit() else None
 
+    async def media(self, reference, message):
+        """Baixa (em base64) a mídia de uma mensagem recebida, a partir da referência guardada."""
+        path = f'/chat/getBase64FromMediaMessage/{self.ref(reference)}'
+        try:
+            data = await self.request('POST', path, {'message': message, 'convertToMp4': False})
+        except ProviderError as exc:
+            if exc.retryable or not message.get('key'):
+                raise
+            # Sem conseguir baixar pela referência, o gateway procura a mensagem guardada pelo id.
+            data = await self.request('POST', path, {'message': {'key': message['key']}, 'convertToMp4': False})
+        if not isinstance(data, dict) or not isinstance(data.get('base64'), str):
+            raise ProviderError('GATEWAY_INVALID_RESPONSE')
+        return {'base64': data['base64'], 'mimetype': str(data.get('mimetype') or '')}
+
     async def labels(self, reference):
         data = await self.request('GET', f'/label/findLabels/{self.ref(reference)}')
         return data if isinstance(data, list) else []

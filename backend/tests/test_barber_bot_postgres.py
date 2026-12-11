@@ -22,7 +22,12 @@ from app.main import create_app
 from app.modules.agenda_models import AGENDA_TZ
 from app.modules.barber_bot.engine import Engine
 from app.modules.barber_bot.engine import Settings as BotSettings
-from app.modules.barber_bot.llm import Completion, LLMUnavailable, ToolCall
+from app.modules.barber_bot.llm import (
+    Completion,
+    LLMUnavailable,
+    ToolCall,
+    TranscriptionUnavailable,
+)
 from app.modules.barber_bot.store import BotStore
 from app.modules.barber_bot.worker import BotWorker
 from app.modules.bot_channel import contact_key, seal
@@ -69,24 +74,43 @@ def fail(_messages: list[dict]) -> Completion:
 
 
 @dataclass
+class FakeTranscriber:
+    """Transcrição simulada: devolve os textos em ordem; uma exceção na lista é levantada."""
+
+    results: list = field(default_factory=list)
+    heard: list[tuple[bytes, str]] = field(default_factory=list)
+
+    def transcribe(self, audio: bytes, mimetype: str) -> str:
+        self.heard.append((audio, mimetype))
+        result = self.results.pop(0)
+        if isinstance(result, Exception):
+            raise result
+        return result
+
+
+@dataclass
 class Bot:
     platform: Platform
     engine: Engine
     llm: ScriptedLLM
     sent: list[dict]
     tomorrow: str
+    transcriber: FakeTranscriber
+    media: list[dict]
     counter: int = 0
 
     @property
     def tenant(self) -> UUID:
         return self.platform.tenant_a
 
-    def receive(self, message: str, phone: str = PHONE) -> str:
+    def receive(self, message: str, phone: str = PHONE, media: dict | None = None) -> str:
         """Simula o webhook gravando o evento e roda o processamento do cliente."""
         self.counter += 1
         event_id = f"evt-{uuid4().hex[:12]}"
-        body = json.dumps({"id": event_id, "type": "message.received",
-                           "data": {"phone": phone, "message": message, "message_id": "m"}}).encode()
+        data = {"phone": phone, "message": message, "message_id": f"m-{self.counter}"}
+        if media:
+            data["media"] = media
+        body = json.dumps({"id": event_id, "type": "message.received", "data": data}).encode()
         contact = contact_key(KEY, self.tenant, phone)
         with self.platform.database.engine.begin() as connection:
             assert connection.scalar(text(
@@ -106,7 +130,7 @@ class Bot:
 def cleanup(platform: Platform) -> None:
     with platform.owner.begin() as connection:
         for table in ("bot_notifications", "bot_bookings", "bot_messages", "bot_contacts", "bot_preferences",
-                      "bot_inbound_events"):
+                      "bot_inbound_events", "agenda_client_blocks", "agenda_client_policy"):
             connection.execute(text(f"DELETE FROM futuranext.{table} WHERE tenant_id = :t"),
                                {"t": platform.tenant_a})
         connection.execute(text("DELETE FROM futuranext.agenda_slots WHERE tenant_id = :t"),
@@ -149,17 +173,24 @@ def bot(postgres_platform: Platform) -> Iterator[Bot]:
                 booking_horizon_days = 30, cancellation_notice_minutes = 60
         """), {"t": tenant})
     sent: list[dict] = []
+    media: list[dict] = []
 
     def whatsapp(request: httpx.Request) -> httpx.Response:
         assert request.headers["Authorization"] == f"Bearer {API_KEY}"
+        if request.url.path == "/api/v1/inbound-media":
+            media.append(dict(request.url.params))
+            return httpx.Response(200, json={"base64": base64.b64encode(b"OggS-audio").decode(),
+                                             "mimetype": "audio/ogg; codecs=opus", "seconds": 5})
         sent.append(json.loads(request.content))
         return httpx.Response(202, json={"id": str(uuid4())})
 
     llm = ScriptedLLM()
+    transcriber = FakeTranscriber()
     http = httpx.Client(transport=httpx.MockTransport(whatsapp))
-    engine = Engine(platform.database, llm, http, BotSettings(KEY, "http://whatsapp.test", 100))
+    engine = Engine(platform.database, llm, http, BotSettings(KEY, "http://whatsapp.test", 100),
+                    transcriber=transcriber)
     tomorrow = (datetime.now(AGENDA_TZ) + timedelta(days=1)).date().isoformat()
-    yield Bot(platform, engine, llm, sent, tomorrow)
+    yield Bot(platform, engine, llm, sent, tomorrow, transcriber, media)
     cleanup(platform)
 
 
@@ -514,3 +545,84 @@ def test_rescue_is_skipped_when_the_chosen_time_is_too_close(bot: Bot) -> None:
                    (SELECT state FROM futuranext.bot_contacts WHERE tenant_id = :t) AS state"""),
             {"t": bot.tenant}).one()
     assert row.status == "skipped" and "pendente" not in row.state
+
+
+AUDIO = {"type": "audio", "seconds": 5, "mimetype": "audio/ogg; codecs=opus"}
+
+
+def release(bot: Bot) -> None:
+    with bot.platform.owner.begin() as connection:
+        connection.execute(text("UPDATE futuranext.bot_inbound_events SET locked_until = NULL WHERE tenant_id = :t"),
+                           {"t": bot.tenant})
+
+
+def test_audio_is_transcribed_and_answered_in_text(bot: Bot) -> None:
+    bot.transcriber.results = ["Quero cortar o cabelo amanhã às dez"]
+    bot.llm.steps = [say("Claro! Para amanhã às 10h, qual serviço você quer?")]
+    assert bot.receive("[Áudio recebido]", media=AUDIO) == "replied"
+    assert bot.transcriber.heard == [(b"OggS-audio", "audio/ogg; codecs=opus")]
+    with bot.platform.owner.begin() as connection:
+        instance = connection.scalar(text(
+            "SELECT instance_id FROM futuranext.bot_channels WHERE tenant_id = :t"), {"t": bot.tenant})
+    assert bot.media == [{"instance_id": str(instance), "message_id": "m-1"}]
+    assert messages(bot)[0] == ("cliente", "[Áudio] Quero cortar o cabelo amanhã às dez")
+    assert bot.llm.seen[0][-1] == {"role": "user", "content": "[Áudio] Quero cortar o cabelo amanhã às dez"}
+    assert "chegam já transcritos" in bot.llm.seen[0][0]["content"]
+    # A resposta sai por texto.
+    assert bot.sent[-1]["message"].startswith("Claro!")
+
+
+def test_audio_outage_retries_then_asks_the_client_to_write(bot: Bot) -> None:
+    contact = contact_key(KEY, bot.tenant, PHONE)
+    bot.transcriber.results = [TranscriptionUnavailable("HTTP_500")]
+    assert bot.receive("[Áudio recebido]", media=AUDIO) == "audio_retry"
+    assert messages(bot) == []
+    release(bot)
+    bot.transcriber.results = [TranscriptionUnavailable("HTTP_500")]
+    assert bot.engine.process(bot.tenant, contact) == "audio_retry"
+    release(bot)
+    bot.transcriber.results = [TranscriptionUnavailable("HTTP_500")]
+    bot.llm.steps = [say("Não consegui ouvir seu áudio. Pode escrever, por favor?")]
+    assert bot.engine.process(bot.tenant, contact) == "replied"
+    assert messages(bot)[0][1].startswith("[Áudio] (não foi possível ouvir")
+    # Áudio longo demais não é baixado; imagem continua sem leitura.
+    bot.llm.steps = [say("Pode resumir por escrito?")]
+    assert bot.receive("[Áudio recebido]", media={**AUDIO, "seconds": 900}) == "replied"
+    assert len(bot.transcriber.heard) == 3 and messages(bot)[-2][1].startswith("[Áudio] (áudio longo demais")
+    bot.llm.steps = [say("Não consigo ver imagens, pode escrever?")]
+    assert bot.receive("[Mídia recebida; download não disponível no MVP]") == "replied"
+    assert "imagem ou arquivo" in messages(bot)[-2][1]
+
+
+def test_blocked_client_is_handed_to_the_team_without_the_bot(bot: Bot) -> None:
+    other = "5519911112222"
+    with bot.platform.owner.begin() as connection:
+        connection.execute(text("""
+            INSERT INTO futuranext.agenda_client_blocks (tenant_id, tool_slug, phone, reason)
+            VALUES (:t, 'barbearia', :p, 'Faltou 4 vezes')"""), {"t": bot.tenant, "p": PHONE})
+    # Sem passos na IA simulada: qualquer chamada à IA falharia o teste.
+    assert bot.receive("Oi, quero marcar um corte") == "blocked"
+    assert bot.sent[-1]["phone"] == PHONE and "equipe" in bot.sent[-1]["message"]
+    with bot.platform.owner.begin() as connection:
+        contact = connection.execute(text(
+            "SELECT mode, mode_reason FROM futuranext.bot_contacts WHERE tenant_id = :t AND phone = :p"),
+            {"t": bot.tenant, "p": PHONE}).one()
+    assert (contact.mode, contact.mode_reason) == ("human", "Cliente bloqueado")
+    # Próximas mensagens ficam com a equipe (sem nova resposta automática).
+    total = len(bot.sent)
+    assert bot.receive("Alô?") == "human_mode"
+    assert len(bot.sent) == total
+    assert [author for author, _ in messages(bot)] == ["cliente", "bot", "cliente"]
+    # Outro cliente segue normal, e o agendamento feito pelo bot grava o telefone.
+    day = bot.tomorrow
+    bot.llm.steps = [call("salvar_nome_cliente", nome="Ana"),
+                     call("preparar_agendamento", servicos=["S1"], barbeiro="B1", data=day, horario="11:00"),
+                     say("Confirma corte amanhã às 11h?")]
+    assert bot.receive("Quero corte amanhã 11h", phone=other) == "replied"
+    bot.llm.steps = [call("confirmar_acao"), say("Agendado!")]
+    assert bot.receive("sim", phone=other) == "replied"
+    with bot.platform.owner.begin() as connection:
+        phones = connection.scalars(text(
+            "SELECT client_phone FROM futuranext.agenda_slots WHERE tenant_id = :t AND kind = 'appointment'"),
+            {"t": bot.tenant}).all()
+    assert phones == [other]

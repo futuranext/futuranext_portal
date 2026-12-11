@@ -174,7 +174,7 @@ async def _event_body(rt, delivery, target):
             'instance_id': str(delivery['instance_id']), 'occurred_at': delivery['occurred_at'].isoformat()}
     if target.kind == 'bot':
         field_names = {
-            'message.received': ('phone', 'message', 'message_id') if target.include_message else (),
+            'message.received': ('phone', 'message', 'message_id', 'media') if target.include_message else (),
             'message.status': ('status', 'message_id'),
             'instance.connection': ('state',),
         }

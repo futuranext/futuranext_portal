@@ -10,6 +10,7 @@ from pydantic import (
     BeforeValidator,
     Field,
     StringConstraints,
+    field_validator,
     model_validator,
 )
 
@@ -105,6 +106,19 @@ LocalOrAwareDatetime = Annotated[
     AfterValidator(to_utc),
 ]
 UtcDatetime = Annotated[AwareDatetime, AfterValidator(to_utc)]
+
+
+def phone_number(value: object) -> str:
+    """Telefone do cliente só com dígitos, com DDI: (11) 98888-7777 vira 5511988887777."""
+    digits = "".join(char for char in str(value or "") if char.isdigit())
+    if len(digits) in (10, 11) and not digits.startswith("55"):
+        digits = "55" + digits
+    if not 10 <= len(digits) <= 15 or digits.startswith("0"):
+        raise ValueError("Informe o telefone com DDD, por exemplo (11) 98888-7777.")
+    return digits
+
+
+Phone = Annotated[str, BeforeValidator(phone_number)]
 
 
 class ProfessionalInput(Input):
@@ -210,7 +224,13 @@ class AppointmentCreate(Input):
     service_id: UUID
     starts_at: LocalOrAwareDatetime
     client_name: Label
+    client_phone: Phone | None = None
     request_id: UUID
+
+    @field_validator("client_phone", mode="before")
+    @classmethod
+    def blank_phone(cls, value: object) -> object:
+        return None if value is None or str(value).strip() == "" else value
 
 
 class AppointmentUpdate(Input):
@@ -248,6 +268,7 @@ class Slot(BaseModel):
     starts_at: UtcDatetime
     ends_at: UtcDatetime
     label: Label
+    client_phone: str | None = None
     payment_method: PaymentMethod | None = None
     payment_fee_bp: int | None = None
     commission_bp: int | None = None
@@ -290,6 +311,8 @@ class Snapshot(BaseModel):
     truncated: bool
     metrics: Metrics
     conversation: Conversation
+    blocked_phones: list[str] = Field(default_factory=list)
+    client_alerts: int = 0
 
 
 class OccupancyRow(BaseModel):
@@ -391,3 +414,46 @@ class Closing(BaseModel):
     methods: list[ClosingMethod]
     by_professional: list[ClosingProfessional]
     pending: list[ClosingPending]
+
+
+# --- Clientes: faltas e bloqueio ------------------------------------------------------------------
+
+DEFAULT_NO_SHOW_LIMIT = 3
+
+
+class ClientPhoneInput(Input):
+    client_phone: Phone | None = None
+
+    @field_validator("client_phone", mode="before")
+    @classmethod
+    def blank_phone(cls, value: object) -> object:
+        return None if value is None or str(value).strip() == "" else value
+
+
+class ClientBlockInput(Input):
+    reason: Annotated[str, StringConstraints(strip_whitespace=True, max_length=200)] = ""
+
+
+class ClientPolicy(Input):
+    no_show_limit: int = Field(DEFAULT_NO_SHOW_LIMIT, ge=1, le=20)
+
+
+class ClientRow(BaseModel):
+    phone: str
+    name: str | None = None
+    appointments: int = 0
+    completed: int = 0
+    no_show: int = 0
+    cancelled: int = 0
+    last_at: UtcDatetime | None = None
+    blocked: bool = False
+    reason: str = ""
+    blocked_at: UtcDatetime | None = None
+    over_limit: bool = False
+
+
+class ClientsReport(BaseModel):
+    no_show_limit: int
+    alerts: int
+    clients: list[ClientRow]
+    truncated: bool = False

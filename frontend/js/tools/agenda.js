@@ -3,6 +3,7 @@ import {
   actionForm, button, checkField, definitionList, element, field, focusHeading, inputField,
   muted, notice, panel, runAction, select, statusMessage, UserMessage,
 } from '../ui.js';
+import {formatPhone, normalizePhone} from './clients.js';
 
 const timeZone = 'America/Sao_Paulo';
 const localParts = new Intl.DateTimeFormat('en-CA', {
@@ -80,7 +81,7 @@ function createIdempotency() {
   };
 }
 
-function appointmentForm(professionals, services, save) {
+function appointmentForm(professionals, services, save, blocked = []) {
   const deduplicate = createIdempotency();
   return actionForm([
     element('div', {class: 'form-grid'},
@@ -88,10 +89,23 @@ function appointmentForm(professionals, services, save) {
       optionsField('Serviço', 'service_id', services.map((item) => [item.id, `${item.name} · ${item.duration_minutes} min`])),
       datetimeField('Início', 'starts_at'),
       inputField('Primeiro nome ou apelido', 'client_name', {maxlength: 120, required: true}),
+      inputField('Telefone (opcional)', 'client_phone', {type: 'tel', maxlength: 20, autocomplete: 'off'},
+        'Com DDD. Serve para contar as faltas do cliente.'),
     ),
-  ], 'Registrar atendimento', (data) => save('/appointments', {
-    method: 'POST', body: deduplicate(Object.fromEntries(data)),
-  }, 'Atendimento agendado.', 'Confira se o atendimento cabe no expediente e se o período está disponível.'));
+  ], 'Registrar atendimento', (data) => {
+    const body = Object.fromEntries(data);
+    if (body.client_phone) {
+      const phone = normalizePhone(body.client_phone);
+      if (!phone) throw new UserMessage('Informe o telefone com DDD, por exemplo (11) 98888-7777.');
+      if (blocked.includes(phone) && !window.confirm('Este telefone está bloqueado (Clientes). Agendar mesmo assim?')) return null;
+      body.client_phone = phone;
+    } else {
+      delete body.client_phone;
+    }
+    return save('/appointments', {method: 'POST', body: deduplicate(body)}, 'Atendimento agendado.',
+      {409: 'Confira se o atendimento cabe no expediente e se o período está disponível.',
+        422: 'Confira os dados do agendamento e o telefone (com DDD).'});
+  });
 }
 
 function blockForm(professionals, save) {
@@ -229,15 +243,29 @@ function comandaPanel(model, view, canEdit, save, close) {
     window.confirm('Desfazer o registro do pagamento? O atendimento continua concluído.')
       ? save(`${path}/payment`, {method: 'DELETE'}, 'Pagamento desfeito.') : null)) : null;
 
+  const blockedClient = Boolean(slot.client_phone && (model.blocked_phones ?? []).includes(slot.client_phone));
+  // Telefone do cliente: o administrador informa ou corrige (é por ele que as faltas são contadas).
+  const phoneForm = canEdit ? disclosure(slot.client_phone ? 'Corrigir telefone do cliente' : 'Informar telefone do cliente',
+    actionForm([inputField('Telefone', 'client_phone', {type: 'tel', maxlength: 20, autocomplete: 'off',
+      value: slot.client_phone ? formatPhone(slot.client_phone) : ''}, 'Com DDD. Deixe vazio para remover.')],
+    'Salvar telefone', (data) => {
+      const typed = String(data.get('client_phone') ?? '').trim();
+      const phone = typed ? normalizePhone(typed) : null;
+      if (typed && !phone) throw new UserMessage('Informe o telefone com DDD, por exemplo (11) 98888-7777.');
+      return save(`${path}/client`, {method: 'PUT', body: {client_phone: phone}}, phone ? 'Telefone salvo.' : 'Telefone removido.');
+    })) : null;
   const closeButton = button('Fechar', true);
   closeButton.addEventListener('click', close);
   const done = view.message ? element('p', {class: 'status-message success', role: 'status'}, view.message) : null;
   const section = panel(`Comanda · ${slot.label}`, done,
+    blockedClient ? notice('Cliente bloqueado (aba Clientes). No WhatsApp ele é atendido pela equipe.', true) : null,
     definitionList([
       ['Horário', describeTime(slot, localInput(slot.starts_at).slice(0, 10))],
       ['Barbeiro', professional?.name ?? '—'], ['Serviço', service?.name ?? '—'],
+      ['Telefone', slot.client_phone ? formatPhone(slot.client_phone) : 'Não informado'],
       ['Situação', statusLabel[slot.status]],
     ]),
+    phoneForm,
     element('h3', {}, 'Alterar situação'),
     statusButtons.childElementCount ? statusButtons
       : muted('Atendimento cancelado antes do horário. Para atender, crie um novo agendamento.'),
@@ -327,7 +355,8 @@ function dayBoard(model, view, open) {
     const [start, end] = span(slot);
     const text = slot.kind === 'block' ? slot.label : `${slot.label}${slot.service_id ? ` · ${services.get(slot.service_id) ?? ''}` : ''}`;
     const title = `${clockLabel(start)}–${clockLabel(end)} · ${text} · ${boardStatus[slot.status] ?? ''}`;
-    const paid = slot.payment_method ? `Pago · ${methodLabel[slot.payment_method]}` : '';
+    const blockedTag = slot.client_phone && (model.blocked_phones ?? []).includes(slot.client_phone) ? 'Cliente bloqueado' : '';
+    const paid = [slot.payment_method ? `Pago · ${methodLabel[slot.payment_method]}` : '', blockedTag].filter(Boolean).join(' · ');
     const appointment = slot.kind === 'appointment';
     const block = element(appointment ? 'button' : 'div', {
       class: `board-slot ${slot.status}${slot.id === view.slot ? ' selected' : ''}`,
@@ -458,7 +487,7 @@ function scheduleView(model, canEdit, load, save, view, redraw) {
   const services = model.services.filter(({active}) => active);
   const create = canEdit ? panel('Novo registro', muted('Os horários usam o fuso de São Paulo.'),
     professionals.length && services.length && model.hours.some((item) => item.active)
-      ? disclosure('Agendar atendimento', appointmentForm(professionals, services, save))
+      ? disclosure('Agendar atendimento', appointmentForm(professionals, services, save, model.blocked_phones ?? []))
       : muted('Cadastre profissional, serviço e expediente ativos para agendar.'),
     professionals.length ? disclosure('Bloquear horário', blockForm(professionals, save)) : null,
   ) : null;
@@ -713,7 +742,7 @@ export async function renderAgenda(target, {tenant, tool, signal, canEdit}) {
   const content = element('div', {class: 'stack'});
   const feedback = statusMessage();
   const tabs = [['agenda', 'Agenda'], ['occupancy', 'Ocupação']];
-  if (canEdit) tabs.push(['closing', 'Fechamento']);
+  if (canEdit) tabs.push(['closing', 'Fechamento'], ['clients', 'Clientes']);
   tabs.push(['catalog', 'Cadastros'], ['conversation', 'Configuração de conversa']);
   if (tool.slug === 'barbearia') {
     tabs.push(['attendance', 'Atendimentos'], ['whatsapp', 'WhatsApp'], ['flow', 'Fluxo de conversação']);
@@ -737,6 +766,23 @@ export async function renderAgenda(target, {tenant, tool, signal, canEdit}) {
     if (signal?.aborted || current !== revision) return;
     model = next;
     draw();
+  }
+
+  // Avisos no nome das abas: produtos para comprar e clientes no limite de faltas.
+  function labels() {
+    const toBuy = canEdit ? lowStock(model.offerings).length : 0;
+    controls.get('catalog').textContent = toBuy ? `Cadastros · ${toBuy} para comprar` : 'Cadastros';
+    const alerts = canEdit ? model.client_alerts ?? 0 : 0;
+    if (controls.has('clients')) controls.get('clients').textContent = alerts ? `Clientes · ${alerts} com faltas` : 'Clientes';
+  }
+
+  // Recarrega a agenda sem redesenhar a aba aberta (ex.: depois de bloquear um cliente).
+  async function refreshQuietly() {
+    const query = new URLSearchParams({from: model.range_start, to: model.range_end});
+    const next = await api(`${base}?${query}`, {signal}).catch(() => null);
+    if (!next || signal?.aborted) return;
+    model = next;
+    labels();
   }
 
   async function save(path, options, message, conflict) {
@@ -774,8 +820,7 @@ export async function renderAgenda(target, {tenant, tool, signal, canEdit}) {
   function draw() {
     if (selected !== 'agenda') syncComanda();
     const scoped = tabSignal();
-    const toBuy = canEdit ? lowStock(model.offerings).length : 0;
-    controls.get('catalog').textContent = toBuy ? `Cadastros · ${toBuy} para comprar` : 'Cadastros';
+    labels();
     for (const [key, control] of controls) {
       const active = key === selected;
       control.setAttribute('aria-pressed', String(active));
@@ -801,6 +846,18 @@ export async function renderAgenda(target, {tenant, tool, signal, canEdit}) {
         .then(({renderOccupancy}) => renderOccupancy(holder, {base, signal: scoped, professionals: model.professionals, staff}))
         .catch((error) => {
           if (!scoped.aborted) holder.replaceChildren(notice(error instanceof UserMessage ? error.message : 'Não foi possível carregar a ocupação.', true));
+        });
+      return;
+    }
+    if (selected === 'clients') {
+      const holder = element('div', {class: 'stack'});
+      content.replaceChildren(holder);
+      void import('./clients.js')
+        .then(({renderClients}) => renderClients(holder, {base, signal: scoped,
+          // Atualiza o alerta da aba e as marcações da agenda depois de bloquear ou desbloquear.
+          onChange: () => void refreshQuietly()}))
+        .catch((error) => {
+          if (!scoped.aborted) holder.replaceChildren(notice(error instanceof UserMessage ? error.message : 'Não foi possível carregar os clientes.', true));
         });
       return;
     }

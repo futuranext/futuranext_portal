@@ -590,7 +590,7 @@ class Toolbox:
                     "professional_id": UUID(pending["barbeiro"]), "service_id": UUID(service_id),
                     "service_price_cents": service["price_cents"], "kind": "appointment",
                     "status": "scheduled", "starts_at": cursor, "ends_at": finish, "label": label,
-                    "request_id": request_id, "request_digest": digest,
+                    "client_phone": self.turn.phone, "request_id": request_id, "request_digest": digest,
                 }) or agenda.request_result(request_id)
                 if saved is None:
                     raise ToolError("Não foi possível registrar o horário. Consulte de novo.")

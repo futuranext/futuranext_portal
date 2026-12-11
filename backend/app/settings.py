@@ -42,6 +42,7 @@ class Settings(BaseSettings):
     # Atendente de IA do Barber Manager (WhatsApp). Sem chave, as mensagens ficam na fila.
     bot_openai_api_key: SecretStr | None = None
     bot_openai_model: str = Field(default="gpt-4o-mini", pattern=r"^[a-z0-9][a-z0-9.:-]{1,63}$")
+    bot_transcription_model: str = Field(default="gpt-4o-mini-transcribe", pattern=r"^[a-z0-9][a-z0-9.:-]{1,63}$")
     bot_worker_enabled: bool = True
     bot_daily_limit: int = Field(default=3000, ge=1, le=100000)
     leads_email: str = Field(default="suporte@futuranext.com.br", pattern=r"^[^@\s,;]+@[^@\s,;]+\.[^@\s,;]+$")

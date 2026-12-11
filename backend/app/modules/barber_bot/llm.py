@@ -9,6 +9,7 @@ import httpx
 
 logger = logging.getLogger("uvicorn.error")
 OPENAI_URL = "https://api.openai.com/v1/chat/completions"
+TRANSCRIPTION_URL = "https://api.openai.com/v1/audio/transcriptions"
 
 
 class LLMUnavailable(Exception):
@@ -70,3 +71,42 @@ class OpenAIChat:
         if message.get("tool_calls"):
             raw["tool_calls"] = message["tool_calls"]
         return Completion(str(message.get("content") or "").strip(), calls, raw)
+
+
+class TranscriptionUnavailable(Exception):
+    """O áudio não pôde ser transcrito agora (provedor fora ou resposta inválida)."""
+
+
+class Transcriber(Protocol):
+    def transcribe(self, audio: bytes, mimetype: str) -> str: ...
+
+
+AUDIO_EXTENSIONS = {"audio/ogg": "ogg", "audio/mpeg": "mp3", "audio/mp4": "m4a", "audio/aac": "m4a",
+                    "audio/wav": "wav", "audio/webm": "webm", "audio/x-wav": "wav", "audio/amr": "amr"}
+
+
+class OpenAITranscriber:
+    """Áudio do cliente vira texto (o atendente responde sempre por texto)."""
+
+    def __init__(self, client: httpx.Client, api_key: str, model: str, *, timeout: float = 60.0):
+        self.client, self.api_key, self.model, self.timeout = client, api_key, model, timeout
+
+    def transcribe(self, audio: bytes, mimetype: str) -> str:
+        base = mimetype.split(";")[0].strip().lower()
+        extension = AUDIO_EXTENSIONS.get(base, "ogg")
+        try:
+            response = self.client.post(
+                TRANSCRIPTION_URL, timeout=self.timeout, follow_redirects=False,
+                headers={"Authorization": f"Bearer {self.api_key}"},
+                data={"model": self.model, "language": "pt", "response_format": "json"},
+                files={"file": (f"audio.{extension}", audio, base or "audio/ogg")},
+            )
+        except httpx.HTTPError as error:
+            raise TranscriptionUnavailable(type(error).__name__) from None
+        if response.status_code != 200:
+            logger.warning(json.dumps({"event": "barber_bot_transcription_error", "status": response.status_code}))
+            raise TranscriptionUnavailable(f"HTTP_{response.status_code}")
+        try:
+            return " ".join(str(response.json()["text"]).split())
+        except (ValueError, KeyError, TypeError):
+            raise TranscriptionUnavailable("INVALID_RESPONSE") from None

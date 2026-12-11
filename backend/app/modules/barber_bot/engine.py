@@ -15,9 +15,9 @@ import httpx
 from ...database import Database
 from ..bot_channel import unseal
 from ..tool_flow import DEFAULT_REMINDER, DEFAULT_RESCUE
-from .llm import LLMProvider, LLMUnavailable
+from .llm import LLMProvider, LLMUnavailable, Transcriber, TranscriptionUnavailable
 from .prompt import system_prompt
-from .sender import SendFailed, send_text
+from .sender import MediaUnavailable, SendFailed, fetch_audio, send_text
 from .store import TOOL, BotStore
 from .tools import Toolbox, Turn, local_day, local_time, money, render
 
@@ -32,7 +32,14 @@ BURST_LIMIT = 15
 HISTORY = 20
 OPT_OUT = frozenset({"SAIR", "PARAR", "STOP"})
 MEDIA_PREFIX = "[Mídia recebida"
-MEDIA_TEXT = "(o cliente enviou um áudio, imagem ou arquivo, que não pode ser lido)"
+MEDIA_TEXT = "(o cliente enviou uma imagem ou arquivo, que não pode ser visto)"
+AUDIO_PREFIX = "[Áudio recebido"
+AUDIO_FAILED = "[Áudio] (não foi possível ouvir o áudio; peça para o cliente escrever)"
+AUDIO_TOO_LONG = "[Áudio] (áudio longo demais para ouvir; peça para o cliente resumir por escrito)"
+AUDIO_EMPTY = "[Áudio] (áudio sem fala reconhecível; peça para o cliente escrever)"
+MAX_AUDIO_SECONDS = 300
+BLOCKED_REASON = "Cliente bloqueado"
+BLOCKED_TEXT = "Olá! Uma pessoa da nossa equipe vai continuar seu atendimento por aqui."
 
 
 @dataclass
@@ -60,8 +67,10 @@ def log(event: str, **fields: Any) -> None:
 
 class Engine:
     def __init__(self, database: Database, llm: LLMProvider, http: httpx.Client, settings: Settings,
-                 clock: Callable[[], datetime] = lambda: datetime.now(UTC)):
+                 clock: Callable[[], datetime] = lambda: datetime.now(UTC), *,
+                 transcriber: Transcriber | None = None):
         self.database, self.llm, self.http, self.settings, self.clock = database, llm, http, settings, clock
+        self.transcriber = transcriber
 
     @contextmanager
     def store(self, tenant_id: UUID) -> Iterator[BotStore]:
@@ -100,14 +109,59 @@ class Engine:
                 data = (json.loads(raw) if raw else {}).get("data") or {}
             except (ValueError, AttributeError):
                 data = {}
+            if not isinstance(data, dict):
+                continue
             text = str(data.get("message") or "").strip()
             if not data.get("phone") or not text:
                 continue
             phone = str(data["phone"])
-            if text.startswith(MEDIA_PREFIX):
-                text = MEDIA_TEXT
-            items.append({"event_id": row["event_id"], "text": text[:4096], "received_at": row["received_at"]})
+            item: dict[str, Any] = {"event_id": row["event_id"], "text": text[:4096],
+                                    "received_at": row["received_at"]}
+            media = data.get("media") if isinstance(data.get("media"), dict) else {}
+            if media.get("type") == "audio" and data.get("message_id"):
+                try:
+                    seconds = max(0, int(media.get("seconds") or 0))
+                except (TypeError, ValueError):
+                    seconds = 0
+                item["audio"] = {"message_id": str(data["message_id"])[:200], "seconds": seconds}
+            elif text.startswith(AUDIO_PREFIX):
+                item["text"] = AUDIO_FAILED
+            elif text.startswith(MEDIA_PREFIX):
+                item["text"] = MEDIA_TEXT
+            items.append(item)
         return phone, items
+
+    def _hear(self, tenant_id: UUID, items: list[dict[str, Any]], attempts: int) -> bool:
+        """Transcreve os áudios recebidos. False: falha temporária, tentar de novo mais tarde."""
+        with self.store(tenant_id) as store:
+            channel = store.channel()
+        for item in items:
+            audio = item.pop("audio", None)
+            if audio is None:
+                continue
+            if audio["seconds"] > MAX_AUDIO_SECONDS:
+                item["text"] = AUDIO_TOO_LONG
+                continue
+            try:
+                if self.transcriber is None or channel is None:
+                    raise MediaUnavailable("NOT_CONFIGURED", False)
+                api_key = unseal(self.settings.channel_key, bytes(channel["api_key"]), tenant_id, TOOL, "api_key")
+                if api_key is None:
+                    raise MediaUnavailable("CHANNEL_KEY", False)
+                content, mimetype = fetch_audio(self.http, self.settings.whatsapp_url, api_key.decode(),
+                                                str(channel["instance_id"]), audio["message_id"])
+                heard = self.transcriber.transcribe(content, mimetype)
+            except (MediaUnavailable, TranscriptionUnavailable) as error:
+                retry = isinstance(error, TranscriptionUnavailable) or error.retry
+                if retry and attempts < LLM_ATTEMPTS:
+                    log("audio_retry", tenant=tenant_id, attempt=attempts, error=str(error))
+                    return False
+                log("audio_failed", tenant=tenant_id, error=str(error))
+                item["text"] = AUDIO_FAILED
+                continue
+            item["text"] = f"[Áudio] {heard}"[:4096] if heard else AUDIO_EMPTY
+            log("audio_heard", tenant=tenant_id, seconds=audio["seconds"])
+        return True
 
     def _process(self, tenant_id: UUID, events: list[dict[str, Any]]) -> str:
         ids = [row["id"] for row in events]
@@ -116,6 +170,11 @@ class Engine:
             with self.store(tenant_id) as store:
                 store.finish(ids)
             return "ignored"
+        attempts = max(row["attempts"] for row in events)
+        if any("audio" in item for item in items) and not self._hear(tenant_id, items, attempts):
+            with self.store(tenant_id) as store:
+                store.retry_later(ids, "AUDIO", 20 * attempts)
+            return "audio_retry"
 
         now = self.clock()
         with self.store(tenant_id) as store:
@@ -128,6 +187,7 @@ class Engine:
                 store.finish(ids, reason if reason not in {"HUMAN_MODE", "OPT_OUT"} else None)
                 log("skipped", tenant=tenant_id, reason=reason)
                 return reason.lower()
+            blocked = store.agenda.client_block(phone) is not None
             profile = store.profile()
             channel = store.channel()
             catalog = store.catalog()
@@ -136,12 +196,13 @@ class Engine:
             with self.store(tenant_id) as store:
                 store.finish(ids, "NOT_CONFIGURED")
             return "not_configured"
+        if blocked:
+            return self._hand_over_blocked(tenant_id, channel, phone, profile["flow"], catalog, ids, items, attempts)
 
         flow = profile["flow"]
         turn = Turn(tenant_id=tenant_id, phone=phone, number=int(contact["turns"]) + 1, now=now, flow=flow,
                     catalog=catalog, contact=dict(contact), open_store=lambda: self.store(tenant_id),
                     first_event=min(ids), last_event=max(ids))
-        attempts = max(row["attempts"] for row in events)
         try:
             reply = self._converse(turn, profile.get("empresa") or "barbearia", history)
         except LLMUnavailable as error:
@@ -175,6 +236,31 @@ class Engine:
             store.finish(ids)
         log("replied", tenant=tenant_id, transferred=bool(turn.transferred), booked=len(turn.booked))
         return "transferred" if turn.transferred else "replied"
+
+    def _hand_over_blocked(self, tenant_id: UUID, channel: dict[str, Any], phone: str, flow: dict[str, Any],
+                           catalog: dict[str, Any], ids: list[int], items: list[dict[str, Any]],
+                           attempts: int) -> str:
+        """Cliente bloqueado pela barbearia: sem atendente automático, a conversa vai para a equipe."""
+        rules = catalog.get("rules")
+        reply = clean(str(getattr(rules, "handoff", "") or "").strip()
+                      or (flow.get("mensagens") or {}).get("transferencia") or BLOCKED_TEXT)
+        key = f"bot:{items[-1]['event_id']}"
+        try:
+            self._send(tenant_id, channel, phone, reply, key)
+        except SendFailed as error:
+            if error.retry and attempts < MAX_ATTEMPTS:
+                with self.store(tenant_id) as store:
+                    store.retry_later(ids, f"SEND_{error.code}", 30 * attempts)
+                return "send_failed"
+            reply = ""
+        with self.store(tenant_id) as store:
+            if reply:
+                store.add_message(phone, "bot", reply, key)
+            store.update_contact(phone, mode="human", mode_reason=BLOCKED_REASON, mode_changed_at=self.clock(),
+                                 last_outbound_at=self.clock())
+            store.finish(ids)
+        log("blocked_handoff", tenant=tenant_id)
+        return "blocked"
 
     def _send(self, tenant_id: UUID, channel: dict[str, Any], phone: str, message: str, key: str) -> None:
         api_key = unseal(self.settings.channel_key, bytes(channel["api_key"]), tenant_id, TOOL, "api_key")

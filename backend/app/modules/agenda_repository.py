@@ -5,7 +5,14 @@ from uuid import UUID
 from sqlalchemy import Connection
 
 from ..repository import Record, Repository
-from .agenda_models import AgendaSlug, Conversation, Metrics, day_boundary, same_day_interval
+from .agenda_models import (
+    DEFAULT_NO_SHOW_LIMIT,
+    AgendaSlug,
+    Conversation,
+    Metrics,
+    day_boundary,
+    same_day_interval,
+)
 
 CatalogKind = Literal["professional", "service", "offering"]
 SlotKind = Literal["appointment", "block"]
@@ -19,7 +26,7 @@ CATALOG_READONLY = {"professional": (), "service": (), "offering": ("stock_quant
 HOURS_FIELDS = "id, professional_id, weekday, opens_at, closes_at, active"
 SLOT_FIELDS = (
     "id, professional_id, service_id, service_price_cents, kind, status, starts_at, ends_at, label, "
-    "payment_method, payment_fee_bp, commission_bp, product_commission_bp, paid_at"
+    "client_phone, payment_method, payment_fee_bp, commission_bp, product_commission_bp, paid_at"
 )
 ITEM_FIELDS = "id, offering_id, quantity, unit_price_cents"
 CONVERSATION_FIELDS = ", ".join(Conversation.model_fields)
@@ -203,14 +210,14 @@ class AgendaRepository(Repository):
         return self._one(
             f"""INSERT INTO futuranext.agenda_slots (
                 tenant_id, tool_slug, professional_id, service_id, service_price_cents, kind,
-                status, starts_at, ends_at, label, request_id, request_digest
+                status, starts_at, ends_at, label, client_phone, request_id, request_digest
             ) VALUES (
                 :tenant, :slug, :professional_id, :service_id, :service_price_cents, :kind,
-                :status, :starts_at, :ends_at, :label, :request_id, :request_digest
+                :status, :starts_at, :ends_at, :label, :client_phone, :request_id, :request_digest
             ) ON CONFLICT (tenant_id, tool_slug, request_id) DO NOTHING
             RETURNING {SLOT_FIELDS}""",
             **self.scope,
-            **data,
+            **{"client_phone": None, **data},
         )
 
     def slot(self, slot_id: UUID, kind: SlotKind) -> Record | None:
@@ -496,4 +503,103 @@ class AgendaRepository(Repository):
             "truncated": metrics.get("total", 0) > LIST_LIMIT,
             "metrics": Metrics.model_validate(metrics),
             "conversation": self.conversation(),
+            "blocked_phones": [row["phone"] for row in self._rows(
+                f"SELECT phone FROM futuranext.agenda_client_blocks WHERE {CURRENT_TENANT} ORDER BY phone",
+                **self.scope,
+            )],
+            "client_alerts": self.client_alerts(),
         }
+
+    # --- Clientes: telefone, faltas e bloqueio ---------------------------------------------------
+
+    def set_client_phone(self, slot_id: UUID, phone: str | None) -> Record | None:
+        return self._one(
+            f"""UPDATE futuranext.agenda_slots SET client_phone = :phone
+            WHERE {CURRENT_TENANT} AND id = :id AND kind = 'appointment' RETURNING {SLOT_FIELDS}""",
+            **self.scope, id=slot_id, phone=phone,
+        )
+
+    def no_show_limit(self) -> int:
+        row = self._one(
+            f"SELECT no_show_limit FROM futuranext.agenda_client_policy WHERE {CURRENT_TENANT}",
+            **self.scope,
+        )
+        return int(row["no_show_limit"]) if row else DEFAULT_NO_SHOW_LIMIT
+
+    def save_no_show_limit(self, limit: int) -> int:
+        row = self._one(
+            """INSERT INTO futuranext.agenda_client_policy (tenant_id, tool_slug, no_show_limit)
+            VALUES (:tenant, :slug, :limit)
+            ON CONFLICT (tenant_id, tool_slug) DO UPDATE SET no_show_limit = EXCLUDED.no_show_limit
+            RETURNING no_show_limit""",
+            **self.scope, limit=limit,
+        )
+        assert row is not None
+        return int(row["no_show_limit"])
+
+    def client_block(self, phone: str) -> Record | None:
+        return self._one(
+            f"SELECT phone, reason, blocked_at FROM futuranext.agenda_client_blocks "
+            f"WHERE {CURRENT_TENANT} AND phone = :phone",
+            **self.scope, phone=phone,
+        )
+
+    def block_client(self, phone: str, reason: str) -> Record | None:
+        return self._one(
+            """INSERT INTO futuranext.agenda_client_blocks (tenant_id, tool_slug, phone, reason, blocked_by)
+            VALUES (:tenant, :slug, :phone, :reason, futuranext.actor())
+            ON CONFLICT (tenant_id, tool_slug, phone) DO UPDATE SET reason = EXCLUDED.reason
+            RETURNING phone, reason, blocked_at""",
+            **self.scope, phone=phone, reason=reason,
+        )
+
+    def unblock_client(self, phone: str) -> bool:
+        return self._one(
+            f"DELETE FROM futuranext.agenda_client_blocks WHERE {CURRENT_TENANT} AND phone = :phone "
+            "RETURNING phone",
+            **self.scope, phone=phone,
+        ) is not None
+
+    def client_alerts(self, limit: int | None = None) -> int:
+        """Clientes não bloqueados que chegaram ao limite de faltas."""
+        row = self._one(
+            f"""SELECT count(*) AS total FROM (
+                SELECT client_phone FROM futuranext.agenda_slots
+                WHERE {CURRENT_TENANT} AND kind = 'appointment' AND status = 'no_show'
+                    AND client_phone IS NOT NULL
+                GROUP BY client_phone HAVING count(*) >= :limit
+            ) over_limit
+            WHERE NOT EXISTS (SELECT 1 FROM futuranext.agenda_client_blocks block
+                WHERE block.tenant_id = :tenant AND block.tool_slug = :slug
+                    AND block.phone = over_limit.client_phone)""",
+            **self.scope, limit=limit or self.no_show_limit(),
+        )
+        return int(row["total"]) if row else 0
+
+    def clients(self, limit: int, rows: int) -> list[Record]:
+        """Um registro por telefone: atendimentos, faltas e bloqueio. Primeiro quem passou do limite."""
+        return self._rows(
+            f"""WITH stats AS (
+                SELECT client_phone AS phone, count(*) AS appointments,
+                    count(*) FILTER (WHERE status = 'completed') AS completed,
+                    count(*) FILTER (WHERE status = 'no_show') AS no_show,
+                    count(*) FILTER (WHERE status = 'cancelled') AS cancelled,
+                    max(starts_at) AS last_at,
+                    (array_agg(label ORDER BY starts_at DESC))[1] AS name
+                FROM futuranext.agenda_slots
+                WHERE {CURRENT_TENANT} AND kind = 'appointment' AND client_phone IS NOT NULL
+                GROUP BY client_phone
+            ), blocks AS (
+                SELECT phone, reason, blocked_at FROM futuranext.agenda_client_blocks WHERE {CURRENT_TENANT}
+            )
+            SELECT coalesce(stats.phone, blocks.phone) AS phone, stats.name,
+                coalesce(stats.appointments, 0) AS appointments, coalesce(stats.completed, 0) AS completed,
+                coalesce(stats.no_show, 0) AS no_show, coalesce(stats.cancelled, 0) AS cancelled,
+                stats.last_at, blocks.phone IS NOT NULL AS blocked, coalesce(blocks.reason, '') AS reason,
+                blocks.blocked_at,
+                blocks.phone IS NULL AND coalesce(stats.no_show, 0) >= :limit AS over_limit
+            FROM stats FULL JOIN blocks ON blocks.phone = stats.phone
+            ORDER BY over_limit DESC, blocked DESC, no_show DESC, last_at DESC NULLS LAST, phone
+            LIMIT :rows""",
+            **self.scope, limit=limit, rows=rows,
+        )

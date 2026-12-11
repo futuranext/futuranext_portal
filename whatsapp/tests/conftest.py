@@ -229,7 +229,8 @@ def rt(pg, monkeypatch):
         send_text=AsyncMock(return_value={'key': {'id': 'provider-message-1'}}),
         send_document=AsyncMock(return_value={'key': {'id': 'provider-document-1'}}),
         labels=AsyncMock(return_value=[]), configure_webhook=AsyncMock(return_value={}),
-        pn_for_lid=AsyncMock(return_value=None))
+        pn_for_lid=AsyncMock(return_value=None),
+        media=AsyncMock(return_value={'base64': 'T2dnUw==', 'mimetype': 'audio/ogg; codecs=opus'}))
     runtime = build_runtime(pg.api_url, FakeRedis(), provider)
     for instance, tenant in ((INSTANCE_A, pg.tenant_a), (INSTANCE_B, pg.tenant_b)):
         pg.sql('''INSERT INTO whatsapp.instances (id, tenant_id, name, provider_ref, connection_state, webhook_hash,

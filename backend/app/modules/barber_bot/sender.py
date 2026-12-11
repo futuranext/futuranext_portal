@@ -1,5 +1,8 @@
 """Envio pelo WhatsApp da empresa com a chave wp_ criada automaticamente na conexão do número."""
 
+import base64
+import binascii
+
 import httpx
 
 MAX_TEXT = 4096
@@ -46,3 +49,37 @@ def send_text(client: httpx.Client, base_url: str, api_key: str, instance_id: st
             continue
         retry = response.status_code >= 500 or response.status_code == 429 or code == "NOT_CONNECTED"
         raise SendFailed(code, retry)
+
+
+class MediaUnavailable(Exception):
+    def __init__(self, code: str, retry: bool):
+        self.code, self.retry = code, retry
+        super().__init__(code)
+
+
+MAX_AUDIO_BYTES = 16 * 1024 * 1024
+
+
+def fetch_audio(client: httpx.Client, base_url: str, api_key: str, instance_id: str,
+                message_id: str) -> tuple[bytes, str]:
+    """Baixa, pelo serviço WhatsApp, o áudio de uma mensagem recebida."""
+    try:
+        response = client.get(
+            f"{base_url.rstrip('/')}/api/v1/inbound-media", timeout=45, follow_redirects=False,
+            headers={"Authorization": f"Bearer {api_key}"},
+            params={"instance_id": instance_id, "message_id": message_id},
+        )
+    except httpx.HTTPError:
+        raise MediaUnavailable("WHATSAPP_UNAVAILABLE", True) from None
+    if not response.is_success:
+        retry = response.status_code >= 500 or response.status_code == 429
+        raise MediaUnavailable(f"HTTP_{response.status_code}", retry)
+    try:
+        body = response.json()
+        audio = base64.b64decode(body["base64"], validate=True)
+        mimetype = str(body.get("mimetype") or "audio/ogg")[:100]
+    except (ValueError, KeyError, TypeError, binascii.Error):
+        raise MediaUnavailable("INVALID_MEDIA", False) from None
+    if not audio or len(audio) > MAX_AUDIO_BYTES:
+        raise MediaUnavailable("INVALID_MEDIA", False)
+    return audio, mimetype

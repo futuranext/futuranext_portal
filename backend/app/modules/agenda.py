@@ -22,6 +22,10 @@ from .agenda_models import (
     AppointmentCreate,
     AppointmentUpdate,
     BlockCreate,
+    ClientBlockInput,
+    ClientPhoneInput,
+    ClientPolicy,
+    ClientsReport,
     Closing,
     Conversation,
     Hours,
@@ -41,6 +45,7 @@ from .agenda_models import (
     Slot,
     Snapshot,
     StockChange,
+    phone_number,
     report_range,
     slot_amounts,
     week_range,
@@ -361,6 +366,7 @@ def create_appointment(
                 "starts_at": payload.starts_at,
                 "ends_at": ends_at,
                 "label": payload.client_name,
+                "client_phone": payload.client_phone,
                 "request_id": payload.request_id,
                 "request_digest": digest,
             }
@@ -619,3 +625,66 @@ def update_conversation(
 ):
     with scoped_agenda(database, identity, tenant_id, tool_slug, write=True) as agenda:
         return found(agenda.save_conversation(payload))
+
+
+# --- Clientes: telefone no atendimento, faltas e bloqueio (só o administrador) --------------------
+
+CLIENT_ROWS = 500
+
+
+def valid_phone(phone: str) -> str:
+    try:
+        return phone_number(phone)
+    except ValueError as error:
+        raise HTTPException(422, str(error)) from error
+
+
+@router.put("/appointments/{slot_id}/client", response_model=Slot)
+def set_client_phone(
+    tenant_id: UUID, tool_slug: AgendaSlug, slot_id: UUID, payload: ClientPhoneInput,
+    identity: CurrentUser, database: Data,
+):
+    """Telefone do cliente no atendimento: é por ele que as faltas são contadas."""
+    with scoped_agenda(database, identity, tenant_id, tool_slug, write=True) as agenda:
+        found(agenda.lock_slot(slot_id))
+        return agenda.with_items(found(agenda.set_client_phone(slot_id, payload.client_phone)))
+
+
+@router.get("/clients", response_model=ClientsReport)
+def clients(tenant_id: UUID, tool_slug: AgendaSlug, identity: CurrentUser, database: Data):
+    with scoped_agenda(database, identity, tenant_id, tool_slug, write=True) as agenda:
+        limit = agenda.no_show_limit()
+        rows = agenda.clients(limit, CLIENT_ROWS + 1)
+        for row in rows:
+            name = str(row["name"] or "").removesuffix(" · WhatsApp").strip()
+            row["name"] = name or None
+        return {"no_show_limit": limit, "alerts": agenda.client_alerts(limit),
+                "clients": rows[:CLIENT_ROWS], "truncated": len(rows) > CLIENT_ROWS}
+
+
+@router.put("/clients/policy", response_model=ClientPolicy)
+def save_client_policy(
+    tenant_id: UUID, tool_slug: AgendaSlug, payload: ClientPolicy, identity: CurrentUser, database: Data,
+):
+    with scoped_agenda(database, identity, tenant_id, tool_slug, write=True) as agenda:
+        return {"no_show_limit": agenda.save_no_show_limit(payload.no_show_limit)}
+
+
+@router.put("/clients/{phone}/block")
+def block_client(
+    tenant_id: UUID, tool_slug: AgendaSlug, phone: str, payload: ClientBlockInput,
+    identity: CurrentUser, database: Data,
+):
+    """Bloqueia o cliente: no WhatsApp a conversa passa para a equipe, sem o atendente automático."""
+    number = valid_phone(phone)
+    with scoped_agenda(database, identity, tenant_id, tool_slug, write=True) as agenda:
+        saved = found(agenda.block_client(number, payload.reason))
+        return {"phone": saved["phone"], "reason": saved["reason"], "blocked": True}
+
+
+@router.delete("/clients/{phone}/block", status_code=204)
+def unblock_client(tenant_id: UUID, tool_slug: AgendaSlug, phone: str, identity: CurrentUser, database: Data):
+    number = valid_phone(phone)
+    with scoped_agenda(database, identity, tenant_id, tool_slug, write=True) as agenda:
+        agenda.unblock_client(number)
+    return Response(status_code=204)

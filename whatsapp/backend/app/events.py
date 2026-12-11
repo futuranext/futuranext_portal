@@ -1,4 +1,6 @@
 """Normalização e aplicação idempotente de eventos do gateway."""
+import base64
+import json
 import re
 from datetime import timedelta
 
@@ -14,6 +16,64 @@ BIDI_MARKS = re.compile(r'[\u200e\u200f\u202a-\u202e\u2066-\u2069]')
 LID_PENDING_SECONDS = 7 * 86400
 
 OPT_OUT_WORDS = frozenset({'SAIR', 'PARAR', 'STOP'})
+AUDIO_TEXT = '[Áudio recebido]'
+MEDIA_TEXT = '[Mídia recebida; download não disponível no MVP]'
+# Campos do audioMessage que o gateway precisa para baixar o arquivo do WhatsApp depois.
+AUDIO_FIELDS = ('url', 'mimetype', 'fileSha256', 'fileLength', 'seconds', 'ptt', 'mediaKey', 'fileEncSha256',
+                'directPath', 'mediaKeyTimestamp')
+MAX_AUDIO_BYTES = 16 * 1024 * 1024
+
+
+BYTE_FIELDS = ('mediaKey', 'fileSha256', 'fileEncSha256')
+LONG_FIELDS = ('fileLength', 'mediaKeyTimestamp', 'seconds')
+
+
+def as_base64(value):
+    """Bytes do Baileys em base64, venham como texto, {type: Buffer, data}, lista ou {"0": n, ...}."""
+    if isinstance(value, str):
+        return value
+    if isinstance(value, dict) and value.get('type') == 'Buffer':
+        value = value.get('data')
+        if isinstance(value, str):
+            return value
+    if isinstance(value, dict) and value and all(str(key).isdigit() for key in value):
+        value = [value[key] for key in sorted(value, key=int)]
+    if isinstance(value, list) and all(isinstance(item, int) and 0 <= item <= 255 for item in value):
+        return base64.b64encode(bytes(value)).decode()
+    return None
+
+
+def as_number(value):
+    """Long do protobuf: número, texto ou {low, high}."""
+    if isinstance(value, dict) and 'low' in value:
+        return (int(value.get('high') or 0) << 32) + (int(value['low']) & 0xFFFFFFFF)
+    return int(value or 0)
+
+
+def audio_media(key, audio):
+    """Referência para baixar o áudio depois (fica cifrada); None se o áudio não pode ser usado."""
+    if not isinstance(audio, dict):
+        return None
+    fields = {name: audio[name] for name in AUDIO_FIELDS if name in audio and audio[name] is not None}
+    try:
+        for name in BYTE_FIELDS:
+            if name in fields:
+                fields[name] = as_base64(fields[name])
+        for name in LONG_FIELDS:
+            if name in fields:
+                fields[name] = as_number(fields[name])
+        size = int(fields.get('fileLength') or 0)
+        seconds = max(0, int(fields.get('seconds') or 0))
+    except (TypeError, ValueError):
+        return None
+    if not fields.get('mediaKey') or not (fields.get('directPath') or fields.get('url')) or size > MAX_AUDIO_BYTES:
+        return None
+    reference = {'key': {name: key[name] for name in ('id', 'remoteJid', 'fromMe', 'participant') if name in key},
+                 'message': {'audioMessage': fields}}
+    if len(json.dumps(reference, default=str)) > 8192:
+        return None
+    return {'type': 'audio', 'seconds': seconds,
+            'mimetype': str(fields.get('mimetype') or 'audio/ogg')[:100]}, reference
 
 
 def label_name(value) -> str:
@@ -87,8 +147,11 @@ def normalize_event(event, data):
                 continue
             message = row.get('message') or {}
             text = message.get('conversation') or (message.get('extendedTextMessage') or {}).get('text')
-            item = {'message_id': str(key['id'])[:200], 'phone': phone,
-                    'message': str(text or '[Mídia recebida; download não disponível no MVP]')[:4096]}
+            audio = None if text else audio_media(key, message.get('audioMessage'))
+            fallback = AUDIO_TEXT if audio or message.get('audioMessage') else MEDIA_TEXT
+            item = {'message_id': str(key['id'])[:200], 'phone': phone, 'message': str(text or fallback)[:4096]}
+            if audio:
+                item['media'], item['media_ref'] = audio
             # Conta com endereçamento LID: guarda o vínculo para achar as etiquetas pelo telefone.
             lid = chat_reference(key.get('remoteJid'))
             if lid and 'lid' in lid:
@@ -208,6 +271,6 @@ async def process_event(rt, conn, event):
             VALUES (%s, %s, %s, %s, 'inbound', 'received', %s, %s, %s, %s, %s)
             ON CONFLICT (tenant_id, instance_id, provider_message_id) WHERE direction = 'inbound' DO NOTHING''',
             (new_id(), tenant, iid, data['message_id'], phone_hash,
-             rt.seal({'phone': data['phone'], 'message': data['message']}), created,
+             rt.seal({key: data[key] for key in ('phone', 'message', 'media', 'media_ref') if key in data}), created,
              created + timedelta(days=30), created + timedelta(days=90)))
     return True

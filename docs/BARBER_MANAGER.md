@@ -382,3 +382,16 @@ Cinco pedidos do usuário, agrupados em três fases. Cada fase é publicada sepa
 
 - A pedido do usuário, a comanda abre numa **janela própria do atendimento** (sobre a agenda), ao clicar no atendimento no quadro ou em "Abrir comanda" na lista; fecha com o botão Fechar ou Esc.
 - A situação pode ser corrigida em qualquer atendimento: concluído → falta ou cancelado; falta → concluído ou cancelado; cancelado → concluído ou falta (só depois do horário de início). Ao virar falta ou cancelado, o pagamento é desfeito e os produtos voltam ao estoque; a tela avisa antes de confirmar.
+
+### Fase 2 desenvolvida (11/12/2026, migração `0023_barber_clients`, ainda não publicada)
+
+**Clientes e bloqueio (R2)**
+- O cliente é reconhecido pelo **telefone** (`agenda_slots.client_phone`): o bot grava o número do WhatsApp em cada agendamento (a migração copia o telefone dos agendamentos antigos do bot); no agendamento manual o telefone é opcional, e o administrador pode informar ou corrigir o telefone na janela do atendimento. Formato: só dígitos com DDI (`(11) 98888-7777` → `5511988887777`).
+- Aba **Clientes** (só administrador): por telefone, atendimentos, concluídos, faltas, cancelados, último horário e situação; alerta de quem chegou ao **limite de faltas** (padrão 3, configurável de 1 a 20); bloquear/desbloquear com motivo; bloquear um telefone avulso. O nome da aba mostra "Clientes · N com faltas".
+- O bloqueio é **manual**. Cliente bloqueado que manda mensagem no WhatsApp recebe a mensagem de encaminhamento e a conversa vai para a equipe (modo humano, motivo "Cliente bloqueado"), sem chamar a IA. A agenda marca "Cliente bloqueado" no quadro e na janela do atendimento; o agendamento manual pede confirmação para telefone bloqueado.
+- API: `GET /clients`, `PUT /clients/policy`, `PUT|DELETE /clients/{telefone}/block`, `PUT /appointments/{id}/client`; o retrato da agenda traz `blocked_phones` e `client_alerts`.
+
+**Áudio (R3)**
+- O serviço WhatsApp guarda (cifrada, 30 dias) a referência de download do áudio recebido e avisa o bot com `media: {type: audio, seconds}`. O bot baixa o áudio por `GET /api/v1/inbound-media` (chave `wp_` do canal, escopo `messages:read`), transcreve na OpenAI (`FN_BOT_TRANSCRIPTION_MODEL`, padrão `gpt-4o-mini-transcribe`, mesma chave do atendente) e trata o texto como mensagem do cliente (`[Áudio] ...`). A resposta é sempre texto.
+- Falha temporária: tenta de novo (até 3 vezes); depois, ou com áudio acima de 5 minutos, o atendente pede para o cliente escrever. Imagens e arquivos continuam sem leitura.
+- Publicação exige também a nova imagem do serviço WhatsApp. O download usa a referência da mensagem (`getBase64FromMediaMessage`); se a Evolution recusar, procura a mensagem guardada pelo id.

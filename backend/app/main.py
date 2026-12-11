@@ -281,7 +281,7 @@ def start_barber_bot(config: Settings, database: Database | None):
     """Atendente de IA do Barber Manager. Sem chave da IA ou do canal, a fila só acumula."""
     from .modules.barber_bot.engine import Engine
     from .modules.barber_bot.engine import Settings as BotSettings
-    from .modules.barber_bot.llm import OpenAIChat
+    from .modules.barber_bot.llm import OpenAIChat, OpenAITranscriber
     from .modules.barber_bot.worker import BotWorker
     from .modules.bot_channel import channel_key
 
@@ -291,7 +291,10 @@ def start_barber_bot(config: Settings, database: Database | None):
         return None
     http = httpx.Client(timeout=15, follow_redirects=False, trust_env=False)
     llm = OpenAIChat(http, config.bot_openai_api_key.get_secret_value(), config.bot_openai_model)
-    engine = Engine(database, llm, http, BotSettings(key, config.whatsapp_service_url, config.bot_daily_limit))
+    transcriber = OpenAITranscriber(http, config.bot_openai_api_key.get_secret_value(),
+                                    config.bot_transcription_model)
+    engine = Engine(database, llm, http, BotSettings(key, config.whatsapp_service_url, config.bot_daily_limit),
+                    transcriber=transcriber)
     worker = BotWorker(engine)
     worker.start()
     return worker
