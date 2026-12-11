@@ -188,7 +188,10 @@ body.wide-tool .workspace-wrap { width: min(100% - 2rem, 112rem); }
 body.wide-tool .workspace-layout { grid-template-columns: 10rem minmax(0, 1fr); }
 
 /* Comanda do atendimento */
-.comanda { border: 2px solid var(--green-dark); scroll-margin-top: 1rem; }
+.comanda { border: 2px solid var(--green-dark); }
+.comanda-dialog { width: min(46rem, calc(100vw - 2rem)); max-height: calc(100vh - 2rem); padding: 0; border: 0; border-radius: 12px; background: transparent; overflow: auto; }
+.comanda-dialog::backdrop { background: rgb(15 23 20 / .55); }
+.comanda-dialog > .comanda { margin: 0; box-shadow: 0 18px 48px rgb(0 0 0 / .3); }
 .comanda h3 { margin: .6rem 0 0; font-size: 1.02rem; }
 .comanda-item { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem 1rem; padding: .45rem .7rem; border: 1px solid var(--border); border-radius: 8px; background: var(--paper); }
 .comanda-item span { flex: 1 1 12rem; }

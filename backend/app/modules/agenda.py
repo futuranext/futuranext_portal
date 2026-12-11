@@ -395,6 +395,8 @@ def update_appointment(
             new_end = booking_end(agenda, professional_id, payload.starts_at, old_end - old_start)
             return agenda.with_items(found(agenda.update_slot(slot_id, "scheduled", payload.starts_at, new_end)))
 
+        current = found(agenda.lock_slot(slot_id))
+        old_status = current["status"]
         status = payload.status
         if status == old_status:
             return agenda.with_items(current)
@@ -402,6 +404,11 @@ def update_appointment(
             raise HTTPException(409, "A mudança de estado não é permitida.")
         if status in {"completed", "no_show"} and old_start > datetime.now(UTC):
             raise HTTPException(422, "O atendimento ainda não começou.")
+        if status in CLOSED_STATES:
+            # Falta ou cancelamento não recebe pagamento nem consome produtos.
+            agenda.clear_items(slot_id)
+            if current["payment_method"] is not None:
+                agenda.set_payment(slot_id, None)
         return agenda.with_items(found(agenda.update_slot(slot_id, status, old_start, old_end)))
 
 

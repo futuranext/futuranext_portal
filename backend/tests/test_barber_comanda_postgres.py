@@ -199,3 +199,42 @@ def test_cancelled_or_no_show_appointments_take_no_payment_or_items(comanda: Com
     undo = comanda.call("DELETE", f"/appointments/{other['id']}/payment", who="barber")
     assert undo.status_code == 200 and undo.json()["payment_method"] is None
 
+
+
+def test_finished_appointments_can_be_corrected(comanda: Comanda) -> None:
+    professional, service, pomade = setup_shop(comanda)
+    slot = comanda.past_appointment(professional, service, "Corrigir situação")
+    path = f"/appointments/{slot['id']}"
+    item = {"offering_id": pomade["id"], "quantity": 2, "request_id": str(uuid4())}
+    assert comanda.call("POST", f"{path}/items", who="barber", json=item).status_code == 201
+    paid = comanda.call("PUT", f"{path}/payment", who="barber", json={"payment_method": "pix"})
+    assert paid.status_code == 200 and paid.json()["status"] == "completed"
+
+    def stock() -> int:
+        offerings = comanda.call("GET", "", who="barber").json()["offerings"]
+        return next(row for row in offerings if row["id"] == pomade["id"])["stock_quantity"]
+
+    assert stock() == 1
+    # Concluído e pago por engano: virar falta desfaz o pagamento e devolve os produtos.
+    missed = comanda.call("PATCH", path, who="barber", json={"status": "no_show"})
+    assert missed.status_code == 200, missed.text
+    body = missed.json()
+    assert (body["status"], body["payment_method"], body["items"]) == ("no_show", None, [])
+    assert stock() == 3
+    # O cliente veio afinal: volta a concluído e recebe pagamento de novo.
+    back = comanda.call("PATCH", path, who="barber", json={"status": "completed"})
+    assert back.status_code == 200 and back.json()["status"] == "completed"
+    again = comanda.call("PUT", f"{path}/payment", who="barber", json={"payment_method": "dinheiro"})
+    assert again.status_code == 200 and again.json()["payment_method"] == "dinheiro"
+    cancelled = comanda.call("PATCH", path, who="barber", json={"status": "cancelled"})
+    assert cancelled.status_code == 200 and cancelled.json()["payment_method"] is None
+    revived = comanda.call("PATCH", path, who="barber", json={"status": "completed"})
+    assert revived.status_code == 200, revived.text
+    # Agendamento futuro cancelado não vira concluído nem falta.
+    future = comanda.created("/appointments", {
+        "professional_id": professional["id"], "service_id": service["id"], "client_name": "Futuro",
+        "starts_at": f"{datetime.now(AGENDA_TZ).date() + timedelta(days=50)}T17:30", "request_id": str(uuid4())})
+    future_path = f"/appointments/{future['id']}"
+    assert comanda.call("PATCH", future_path, who="barber", json={"status": "cancelled"}).status_code == 200
+    assert comanda.call("PATCH", future_path, who="barber", json={"status": "completed"}).status_code == 422
+    assert comanda.call("PATCH", future_path, who="barber", json={"status": "confirmed"}).status_code == 409

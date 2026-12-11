@@ -307,6 +307,15 @@ class AgendaRepository(Repository):
             id=item_id,
         ) is not None
 
+    def clear_items(self, slot_id: UUID) -> int:
+        """Remove todos os produtos da comanda; o gatilho devolve as quantidades ao estoque."""
+        return len(self._rows(
+            "DELETE FROM futuranext.agenda_slot_items "
+            f"WHERE {CURRENT_TENANT} AND slot_id = :slot RETURNING id",
+            **self.scope,
+            slot=slot_id,
+        ))
+
     def change_stock(self, offering_id: UUID, change: int) -> Record | None:
         table, columns = CATALOG_COLUMNS["offering"]
         return self._one(

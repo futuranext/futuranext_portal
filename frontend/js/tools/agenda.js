@@ -155,20 +155,24 @@ function comandaPanel(model, view, canEdit, save, close) {
   const started = new Date(slot.starts_at) <= new Date();
   const feedback = statusMessage();
 
+  // Situação: qualquer atendimento pode ser corrigido (o cliente veio afinal, faltou, foi cancelado).
   const statusButtons = element('div', {class: 'form-actions'});
-  if (['scheduled', 'confirmed'].includes(slot.status)) {
-    const change = (status, message) => () => save(path, {method: 'PATCH', body: {status}}, message, {
-      409: 'Este atendimento mudou de situação. Atualize a agenda e tente novamente.',
-      422: 'O atendimento ainda não começou.',
-    });
-    if (slot.status === 'scheduled') statusButtons.append(actionButton('Confirmar', true, feedback, change('confirmed', 'Atendimento confirmado.')));
-    if (started) {
-      statusButtons.append(actionButton('Concluir sem pagamento', true, feedback, change('completed', 'Atendimento concluído.')));
-      statusButtons.append(actionButton('Registrar falta', true, feedback, change('no_show', 'Falta registrada.')));
-    }
-    statusButtons.append(actionButton('Cancelar atendimento', true, feedback, () => (
-      window.confirm(`Cancelar o atendimento de ${slot.label}?`) ? change('cancelled', 'Atendimento cancelado.')() : null)));
+  const change = (status, message) => () => save(path, {method: 'PATCH', body: {status}}, message, {
+    409: 'Este atendimento mudou de situação. Atualize a agenda e tente novamente.',
+    422: 'O atendimento ainda não começou.',
+  });
+  const hasCharges = Boolean(slot.payment_method) || slot.items.length > 0;
+  const closing = (status, label, message) => actionButton(label, true, feedback, () => {
+    const warning = hasCharges ? ' O pagamento registrado será desfeito e os produtos voltam ao estoque.' : '';
+    return window.confirm(`${label} para ${slot.label}?${warning}`) ? change(status, message)() : null;
+  });
+  if (slot.status === 'scheduled') statusButtons.append(actionButton('Confirmar', true, feedback, change('confirmed', 'Atendimento confirmado.')));
+  if (started && slot.status !== 'completed') {
+    statusButtons.append(actionButton(slot.status === 'no_show' || slot.status === 'cancelled'
+      ? 'Marcar como concluído' : 'Concluir sem pagamento', true, feedback, change('completed', 'Atendimento concluído.')));
   }
+  if (started && slot.status !== 'no_show') statusButtons.append(closing('no_show', 'Registrar falta', 'Falta registrada.'));
+  if (slot.status !== 'cancelled') statusButtons.append(closing('cancelled', 'Cancelar atendimento', 'Atendimento cancelado.'));
 
   const productsCents = slot.items.reduce((total, item) => total + item.quantity * item.unit_price_cents, 0);
   const serviceCents = slot.service_price_cents ?? 0;
@@ -225,15 +229,18 @@ function comandaPanel(model, view, canEdit, save, close) {
     window.confirm('Desfazer o registro do pagamento? O atendimento continua concluído.')
       ? save(`${path}/payment`, {method: 'DELETE'}, 'Pagamento desfeito.') : null)) : null;
 
-  const closeButton = button('Fechar comanda', true);
+  const closeButton = button('Fechar', true);
   closeButton.addEventListener('click', close);
-  const section = panel(`Comanda · ${slot.label}`,
+  const done = view.message ? element('p', {class: 'status-message success', role: 'status'}, view.message) : null;
+  const section = panel(`Comanda · ${slot.label}`, done,
     definitionList([
       ['Horário', describeTime(slot, localInput(slot.starts_at).slice(0, 10))],
       ['Barbeiro', professional?.name ?? '—'], ['Serviço', service?.name ?? '—'],
       ['Situação', statusLabel[slot.status]],
     ]),
-    statusButtons.childElementCount ? statusButtons : null,
+    element('h3', {}, 'Alterar situação'),
+    statusButtons.childElementCount ? statusButtons
+      : muted('Atendimento cancelado antes do horário. Para atender, crie um novo agendamento.'),
     element('h3', {}, 'Produtos consumidos'),
     itemRows.length ? element('div', {class: 'stack compact'}, itemRows) : muted('Nenhum produto lançado.'),
     addForm,
@@ -242,7 +249,6 @@ function comandaPanel(model, view, canEdit, save, close) {
     feedback,
     element('div', {class: 'form-actions'}, closeButton));
   section.classList.add('comanda');
-  section.id = 'comanda';
   return section;
 }
 
@@ -385,7 +391,7 @@ function boardPanel(model, view, load, redraw, open) {
   actions.append(field('Dia', date), field('Barbeiro', filter), refresh);
   const title = displayDate.format(new Date(`${view.day}T00:00:00Z`));
   return element('div', {class: 'board-panel'}, panel(`Quadro do dia · ${title[0].toUpperCase()}${title.slice(1)}`,
-    muted('Clique em um atendimento para abrir a comanda: situação, produtos e forma de pagamento.'),
+    muted('Clique em um atendimento para abrir a janela da comanda: situação, produtos e forma de pagamento.'),
     actions, status, dayBoard(model, view, open)));
 }
 
@@ -417,12 +423,7 @@ function agendaList(model, canEdit, save, open) {
 function scheduleView(model, canEdit, load, save, view, redraw) {
   const open = (id) => {
     view.slot = id;
-    redraw();
-    document.getElementById('comanda')?.scrollIntoView({behavior: 'smooth', block: 'start'});
-    document.querySelector('#comanda h2')?.focus();
-  };
-  const close = () => {
-    view.slot = '';
+    view.message = '';
     redraw();
   };
   if (view.day < model.range_start || view.day >= model.range_end) view.day = model.range_start;
@@ -464,11 +465,8 @@ function scheduleView(model, canEdit, load, save, view, redraw) {
   const filtered = view.professional
     ? {...model, slots: model.slots.filter((slot) => slot.professional_id === view.professional)} : model;
   const entries = agendaList(filtered, canEdit, save, open);
-  const comanda = comandaPanel(model, view, canEdit, save, close);
-  comanda?.querySelector('h2')?.setAttribute('tabindex', '-1');
   return [
     boardPanel(model, view, load, redraw, open),
-    comanda,
     panel('Período da agenda', rangeForm, periods),
     panel('Resumo do período (todos os barbeiros)', metrics), create,
     model.truncated ? notice('A lista mostra os primeiros 600 registros. Reduza o período para consultar os demais.') : null,
@@ -689,7 +687,29 @@ export async function renderAgenda(target, {tenant, tool, signal, canEdit}) {
     day: today >= model.range_start && today < model.range_end ? today : model.range_start,
     professional: '',
     slot: '',
+    message: '',
   };
+  // A comanda abre numa janela própria do atendimento, sobre a agenda.
+  const dialog = element('dialog', {class: 'comanda-dialog'});
+  dialog.addEventListener('close', () => {
+    if (!view.slot) return;
+    view.slot = '';
+    view.message = '';
+    draw();
+  });
+  function syncComanda() {
+    const body = selected === 'agenda' && view.slot
+      ? comandaPanel(model, view, canEdit, save, () => dialog.close()) : null;
+    if (!body) {
+      view.slot = '';
+      if (dialog.open) dialog.close();
+      dialog.replaceChildren();
+      return;
+    }
+    dialog.replaceChildren(body);
+    if (!dialog.open) dialog.showModal();
+  }
+  signal?.addEventListener('abort', () => { view.slot = ''; if (dialog.open) dialog.close(); dialog.remove(); });
   const content = element('div', {class: 'stack'});
   const feedback = statusMessage();
   const tabs = [['agenda', 'Agenda'], ['occupancy', 'Ocupação']];
@@ -733,6 +753,7 @@ export async function renderAgenda(target, {tenant, tool, signal, canEdit}) {
     const outside = day && (day < model.range_start || day >= model.range_end);
     feedback.className = 'status-message success';
     feedback.textContent = message;
+    if (view.slot) view.message = message;
     try {
       await load(outside ? day : model.range_start, outside ? shiftDate(day, 7) : model.range_end);
     } catch {
@@ -751,6 +772,7 @@ export async function renderAgenda(target, {tenant, tool, signal, canEdit}) {
   }
 
   function draw() {
+    if (selected !== 'agenda') syncComanda();
     const scoped = tabSignal();
     const toBuy = canEdit ? lowStock(model.offerings).length : 0;
     controls.get('catalog').textContent = toBuy ? `Cadastros · ${toBuy} para comprar` : 'Cadastros';
@@ -816,9 +838,10 @@ export async function renderAgenda(target, {tenant, tool, signal, canEdit}) {
       : selected === 'conversation' ? conversationView(model.conversation, canEdit, save, tool.slug === 'barbearia')
         : scheduleView(model, canEdit, load, save, view, draw);
     content.replaceChildren(...sections.filter(Boolean));
+    syncComanda();
   }
 
-  target.replaceChildren(navigation, feedback, content);
+  target.replaceChildren(navigation, feedback, content, dialog);
   draw();
 
   // Mais espaço para o quadro: a página usa a largura da tela enquanto a ferramenta estiver aberta.

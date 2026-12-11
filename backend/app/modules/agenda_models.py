@@ -32,6 +32,11 @@ ACTIVE_APPOINTMENT_STATES = frozenset({"scheduled", "confirmed"})
 NEXT_APPOINTMENT_STATES = {
     "scheduled": frozenset({"confirmed", "cancelled", "completed", "no_show"}),
     "confirmed": frozenset({"cancelled", "completed", "no_show"}),
+    # Correções de quem atende: o cliente veio afinal, faltou ou o registro foi por engano.
+    # Ao sair de "concluído", o pagamento é desfeito e os produtos voltam ao estoque.
+    "completed": frozenset({"cancelled", "no_show"}),
+    "no_show": frozenset({"completed", "cancelled"}),
+    "cancelled": frozenset({"completed", "no_show"}),
 }
 
 
