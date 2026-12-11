@@ -369,7 +369,7 @@ Cinco pedidos do usuário, agrupados em três fases. Cada fase é publicada sepa
 - Produtos podem ser lançados enquanto o atendimento não estiver cancelado ou como falta. O lançamento debita o saldo na mesma transação; sem saldo suficiente, o lançamento é recusado. Remover o item devolve o saldo. Produto pode ser marcado como "sem controle de estoque".
 - **Quem faz o quê:** qualquer usuário da empresa com acesso à ferramenta (o barbeiro) muda a situação, registra o pagamento e lança produtos. Cadastros, taxas, comissões, estoque, remarcação e bloqueio de horário continuam só com o administrador. O banco garante isso (gatilho na tabela de agendamentos).
 
-### Fase 1 desenvolvida (10/12/2026, migração `0022_barber_comanda`, ainda não publicada)
+### Fase 1 publicada (11/12/2026, migração `0022_barber_comanda`, API `futuranext-api:bb2cb2e`, backup antes da migração em `/opt/futuranext/deploy-bb2cb2e.vSnUig/pre-deploy.dump`)
 
 - **Agenda:** quadro maior (linhas de 2 rem, colunas de 13 rem, página usa a largura da tela). Clicar no atendimento abre a **Comanda** abaixo do quadro; a lista também tem "Abrir comanda".
 - **Comanda:** confirmar, concluir sem pagamento, registrar falta, cancelar; lançar e remover produtos; registrar, alterar ou desfazer a forma de pagamento; totais com taxa e comissão.
