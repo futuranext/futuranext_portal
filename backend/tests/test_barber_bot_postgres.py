@@ -629,7 +629,8 @@ def test_audio_is_transcribed_and_answered_in_text(bot: Bot) -> None:
             "SELECT instance_id FROM futuranext.bot_channels WHERE tenant_id = :t"), {"t": bot.tenant})
     assert bot.media == [{"instance_id": str(instance), "message_id": "m-1"}]
     assert messages(bot)[0] == ("cliente", "[Áudio] Quero cortar o cabelo amanhã às dez")
-    assert bot.llm.seen[0][-1] == {"role": "user", "content": "[Áudio] Quero cortar o cabelo amanhã às dez"}
+    # A IA recebe só a transcrição, sem a marca (com ela, tendia a dizer que não ouviu o áudio).
+    assert bot.llm.seen[0][-1] == {"role": "user", "content": "Quero cortar o cabelo amanhã às dez"}
     assert "chegam já transcritos" in bot.llm.seen[0][0]["content"]
     # A resposta sai por texto.
     assert bot.sent[-1]["message"].startswith("Claro!")
@@ -647,11 +648,11 @@ def test_audio_outage_retries_then_asks_the_client_to_write(bot: Bot) -> None:
     bot.transcriber.results = [TranscriptionUnavailable("HTTP_500")]
     bot.llm.steps = [say("Não consegui ouvir seu áudio. Pode escrever, por favor?")]
     assert bot.engine.process(bot.tenant, contact) == "replied"
-    assert messages(bot)[0][1].startswith("[Áudio] (não foi possível ouvir")
+    assert messages(bot)[0][1].startswith("[Áudio não ouvido] (falha técnica")
     # Áudio longo demais não é baixado; imagem continua sem leitura.
     bot.llm.steps = [say("Pode resumir por escrito?")]
     assert bot.receive("[Áudio recebido]", media={**AUDIO, "seconds": 900}) == "replied"
-    assert len(bot.transcriber.heard) == 3 and messages(bot)[-2][1].startswith("[Áudio] (áudio longo demais")
+    assert len(bot.transcriber.heard) == 3 and messages(bot)[-2][1].startswith("[Áudio não ouvido] (áudio longo demais")
     bot.llm.steps = [say("Não consigo ver imagens, pode escrever?")]
     assert bot.receive("[Mídia recebida; download não disponível no MVP]") == "replied"
     assert "imagem ou arquivo" in messages(bot)[-2][1]

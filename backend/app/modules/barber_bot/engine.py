@@ -34,10 +34,14 @@ OPT_OUT = frozenset({"SAIR", "PARAR", "STOP"})
 MEDIA_PREFIX = "[Mídia recebida"
 MEDIA_TEXT = "(o cliente enviou uma imagem ou arquivo, que não pode ser visto)"
 AUDIO_PREFIX = "[Áudio recebido"
-AUDIO_FAILED = "[Áudio] (não foi possível ouvir o áudio; peça para o cliente escrever)"
-AUDIO_TOO_LONG = "[Áudio] (áudio longo demais para ouvir; peça para o cliente resumir por escrito)"
-AUDIO_EMPTY = "[Áudio] (áudio sem fala reconhecível; peça para o cliente escrever)"
+# Transcrito com sucesso vira "[Áudio] texto"; falhas usam outro marcador, para a IA não confundir.
+AUDIO_FAILED = "[Áudio não ouvido] (falha técnica ao baixar ou transcrever; peça para o cliente escrever)"
+AUDIO_TOO_LONG = "[Áudio não ouvido] (áudio longo demais; peça para o cliente resumir por escrito)"
+AUDIO_EMPTY = "[Áudio não ouvido] (áudio sem fala reconhecível; peça para o cliente escrever)"
 MAX_AUDIO_SECONDS = 300
+# Marca do áudio transcrito: fica gravada para a equipe, mas sai do texto enviado à IA. Com a marca, a IA
+# tende a responder "não consegui ouvir o áudio" mesmo com a transcrição na mensagem.
+HEARD_MARK = re.compile(r"^\[Áudio\] ", re.MULTILINE)
 BLOCKED_REASON = "Cliente bloqueado"
 BLOCKED_TEXT = "Olá! Uma pessoa da nossa equipe vai continuar seu atendimento por aqui."
 AI_DOWN_TEXT = "Estamos com instabilidade no atendimento automático. Uma pessoa da equipe vai responder em breve."
@@ -408,6 +412,8 @@ class Engine:
                 continue
             role = "user" if item["author"] == "cliente" else "assistant"
             text = item["body"] if item["author"] != "equipe" else f"[Equipe da barbearia] {item['body']}"
+            if role == "user":
+                text = HEARD_MARK.sub("", text)
             if result and result[-1]["role"] == role:
                 result[-1]["content"] += "\n" + text
             else:
