@@ -125,6 +125,11 @@ class RateLimiter:
                     del self._hits[stale]
             return True
 
+    def remaining(self, key: str, limit: int) -> int:
+        """Quantos usos ainda cabem na chave (para chaves que já embutem a janela, como o dia)."""
+        with self._lock:
+            return max(0, limit - len(self._hits.get(key, ())))
+
 
 def client_key(request: Request) -> str:
     # Cloudflare informa o IP do visitante; sem ele, usa o primeiro salto do proxy ou a conexão.

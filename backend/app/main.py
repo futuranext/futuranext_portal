@@ -27,6 +27,7 @@ from .modules.cotacao import CotacaoService
 from .modules.cotacao import router as cotacao_router
 from .modules.fiscal import router as fiscal_router
 from .modules.integrations import webhook_router as integrations_webhook_router
+from .modules.portal_help import router as portal_help_router
 from .modules.signup import router as signup_router
 from .modules.site_chat import router as site_chat_router
 from .modules.tool_flow import router as tool_flow_router
@@ -257,6 +258,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(cotacao_router)
     app.include_router(integrations_webhook_router)
     app.include_router(site_chat_router)
+    app.include_router(portal_help_router)
     app.include_router(signup_router)
     static = config.static_dir.resolve()
     csp = static_content_policy(config)

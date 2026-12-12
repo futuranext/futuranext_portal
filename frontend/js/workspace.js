@@ -1,5 +1,6 @@
 import {api, ApiError, auth, session} from './client.js';
 import {requireFirstPassword} from './first-password.js';
+import {mountHelpChat} from './help-chat.js';
 import {hasVerifiedSession, requireMfa} from './mfa.js';
 import {button, element, link, notice, runAction, screen, statusMessage, UserMessage} from './ui.js';
 
@@ -85,6 +86,7 @@ export async function boot(area, render) {
       return;
     }
     header(context, area, login, (await session())?.user);
+    mountHelpChat();
     await render(context);
   } catch (error) {
     const message = error instanceof UserMessage ? error.message : 'Não foi possível carregar esta tela. Tente novamente.';
