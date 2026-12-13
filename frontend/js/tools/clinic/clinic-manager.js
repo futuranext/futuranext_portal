@@ -7,6 +7,7 @@ import {proceduresView, settingsView, structureView, teamView} from './catalog.j
 import {clientsView} from './clients.js';
 import {budgetsView, templatesPanel} from './records.js';
 import {financeView, salesView, stockView} from './finance.js';
+import {attendanceView, whatsappView} from './whatsapp.js';
 import {shiftDate, today} from './common.js';
 
 export async function renderClinicManager(target, {tenant, signal, canEdit}) {
@@ -16,12 +17,13 @@ export async function renderClinicManager(target, {tenant, signal, canEdit}) {
   let model = await api(`${base}?${new URLSearchParams(rangeFor(view.day))}`, {signal});
   if (signal?.aborted) return;
 
-  let selected = 'agenda';
+  // O link do e-mail de aceite do WhatsApp volta para esta tela com #aceite=...
+  let selected = location.hash.startsWith('#aceite=') ? 'whatsapp' : 'agenda';
   const content = element('div', {class: 'stack'});
   const feedback = statusMessage();
-  const tabs = [['agenda', 'Agenda'], ['sales', 'Comandas e caixa'], ['clients', 'Clientes'], ['budgets', 'Orçamentos'], ['stock', 'Estoque'],
+  const tabs = [['agenda', 'Agenda'], ['attendance', 'Atendimentos'], ['sales', 'Comandas e caixa'], ['clients', 'Clientes'], ['budgets', 'Orçamentos'], ['stock', 'Estoque'],
     ...(canEdit ? [['finance', 'Financeiro']] : []), ['procedures', 'Procedimentos'], ['team', 'Equipe e expediente'],
-    ['structure', 'Salas e equipamentos'], ['settings', 'Configurações']];
+    ['structure', 'Salas e equipamentos'], ['whatsapp', 'WhatsApp'], ['settings', 'Configurações']];
   const navigation = element('nav', {class: 'form-actions clinic-tabs', 'aria-label': 'Seções do Clinic Manager'});
   const controls = new Map(tabs.map(([key, label]) => {
     const tab = button(label, true);
@@ -76,6 +78,8 @@ export async function renderClinicManager(target, {tenant, signal, canEdit}) {
     else if (selected === 'sales') body = await salesView(base, model, view, signal);
     else if (selected === 'stock') body = await stockView(base, model, canEdit, signal);
     else if (selected === 'finance') body = await financeView(base, signal);
+    else if (selected === 'attendance') body = await attendanceView(base, signal);
+    else if (selected === 'whatsapp') body = await whatsappView(base, tenant, canEdit, signal);
     else if (selected === 'procedures') body = proceduresView(model, canEdit, save);
     else if (selected === 'team') body = teamView(model, canEdit, save, canEdit ? await api(`${base}/members`, {signal}).catch(() => []) : []);
     else if (selected === 'structure') body = structureView(model, canEdit, save);

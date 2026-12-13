@@ -46,6 +46,16 @@ class Settings(BaseSettings):
     bot_transcription_model: str = Field(default="gpt-4o-mini-transcribe", pattern=r"^[a-z0-9][a-z0-9.:-]{1,63}$")
     bot_worker_enabled: bool = True
     bot_daily_limit: int = Field(default=3000, ge=1, le=100000)
+    # Clinic Manager: chave e limites próprios, sem recorrer às variáveis FN_BOT_* do Barber Manager.
+    clinic_openai_api_key: SecretStr | None = None
+    clinic_openai_model: str = Field(default="gpt-4o-mini", pattern=r"^[a-z0-9][a-z0-9.:-]{1,63}$")
+    clinic_whatsapp_bot_enabled: bool = True
+    clinic_portal_ai_enabled: bool = True
+    clinic_worker_enabled: bool = True
+    clinic_whatsapp_daily_limit: int = Field(default=3000, ge=1, le=100000)
+    clinic_portal_ai_daily_limit: int = Field(default=500, ge=1, le=100000)
+    clinic_openai_max_output_tokens: int = Field(default=1000, ge=100, le=4000)
+    clinic_openai_timeout_seconds: int = Field(default=30, ge=5, le=120)
     leads_email: str = Field(default="suporte@futuranext.com.br", pattern=r"^[^@\s,;]+@[^@\s,;]+\.[^@\s,;]+$")
     auth_mode: Literal["jwks", "remote"] = "jwks"
     frontend_url: str = "http://localhost:8088"

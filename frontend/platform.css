@@ -324,3 +324,8 @@ body.wide-tool .workspace-layout { grid-template-columns: 10rem minmax(0, 1fr); 
 .clinic-tile { display: flex; flex-direction: column; gap: .2rem; padding: .7rem .9rem; border: 1px solid var(--border); border-radius: 10px; background: #fff; }
 .clinic-tile strong { font-size: 1.2rem; font-variant-numeric: tabular-nums; }
 .clinic-qty { width: 7rem; }
+.clinic-chat { display: flex; flex-direction: column; gap: .5rem; margin: 0; padding: 0; list-style: none; max-height: 28rem; overflow-y: auto; }
+.clinic-chat li { max-width: 80%; padding: .5rem .75rem; border-radius: 10px; border: 1px solid var(--border); background: #fff; white-space: pre-wrap; }
+.clinic-chat li p { margin: 0; }
+.clinic-chat .clinic-chat-cliente { align-self: flex-start; }
+.clinic-chat .clinic-chat-bot, .clinic-chat .clinic-chat-equipe { align-self: flex-end; background: #eefaf4; }

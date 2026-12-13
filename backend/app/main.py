@@ -26,6 +26,8 @@ from .modules.catalog import router as catalog_router
 from .modules.clinic_manager.finance import router as clinic_finance_router
 from .modules.clinic_manager.records import router as clinic_records_router
 from .modules.clinic_manager.routes import router as clinic_router
+from .modules.clinic_manager.whatsapp_routes import router as clinic_whatsapp_router
+from .modules.clinic_manager.whatsapp_routes import webhook_router as clinic_webhook_router
 from .modules.cotacao import CotacaoService
 from .modules.cotacao import router as cotacao_router
 from .modules.fiscal import router as fiscal_router
@@ -165,11 +167,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     config.auth_mode,
                 )
             worker = start_barber_bot(config, database)
+            clinic_worker = start_clinic_bot(config, database)
             try:
                 yield
             finally:
                 if worker:
                     worker.stop()
+                if clinic_worker:
+                    clinic_worker.stop()
                 if database:
                     database.engine.dispose()
 
@@ -262,6 +267,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(clinic_router)
     app.include_router(clinic_records_router)
     app.include_router(clinic_finance_router)
+    app.include_router(clinic_whatsapp_router)
+    app.include_router(clinic_webhook_router)
     app.include_router(integrations_webhook_router)
     app.include_router(site_chat_router)
     app.include_router(portal_help_router)
@@ -333,3 +340,22 @@ def static_content_policy(config: Settings) -> str:
 
 
 app = create_app()
+
+
+def start_clinic_bot(config: Settings, database: Database | None):
+    """Atendente do Clinic Manager: chave e worker próprios (FN_CLINIC_*), sem recorrer ao Barber Manager."""
+    from .modules.bot_channel import channel_key
+    from .modules.clinic_manager.ai import chat_from_settings
+    from .modules.clinic_manager.bot import Engine, EngineSettings
+    from .modules.clinic_manager.worker import ClinicWorker
+
+    key = channel_key(config)
+    if not (config.clinic_worker_enabled and config.clinic_whatsapp_bot_enabled and config.clinic_openai_api_key
+            and database and key and config.whatsapp_service_url):
+        return None
+    http = httpx.Client(timeout=15, follow_redirects=False, trust_env=False)
+    engine = Engine(database, chat_from_settings(config, http), http,
+                    EngineSettings(key, config.whatsapp_service_url, config.clinic_whatsapp_daily_limit))
+    worker = ClinicWorker(engine)
+    worker.start()
+    return worker
