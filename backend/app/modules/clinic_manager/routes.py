@@ -15,6 +15,7 @@ from sqlalchemy.exc import IntegrityError
 from ...dependencies import CurrentUser, Data, tenant_repository
 from ..access import require_tool
 from .availability import first_free_room, free, inside, openings, shifts
+from .emails import appointment_ref, enqueue
 from .models import (
     CLINIC_TZ,
     FINAL_STATES,
@@ -296,7 +297,7 @@ def create_appointment(tenant_id: UUID, body: AppointmentCreate, database: Data,
             package_for_booking(repo, body.package_id, body.client_id, body.procedure_id,
                                 start.astimezone(CLINIC_TZ).date())
             price = 0
-        return repo.insert_appointment({
+        created = repo.insert_appointment({
             "kind": "appointment", "status": "scheduled", "unit_id": body.unit_id,
             "professional_id": body.professional_id, "procedure_id": body.procedure_id, "client_id": body.client_id,
             "room_id": room, "equipment_id": equipment, "starts_at": start, "ends_at": end,
@@ -304,6 +305,8 @@ def create_appointment(tenant_id: UUID, body: AppointmentCreate, database: Data,
             "source": "manual", "fit_in": body.fit_in, "package_id": body.package_id,
             "request_id": body.request_id, "request_digest": digest,
         })
+        enqueue(repo.connection, tenant_id, "confirmation", appointment_ref(created), identity.user_id)
+        return created
 
 
 def _check_time(repo: ClinicRepository, professional_id: UUID, start: datetime, end: datetime, *, fit_in: bool) -> None:
@@ -383,7 +386,12 @@ def update_appointment(tenant_id: UUID, appointment_id: UUID, body: AppointmentU
             changes["notes"] = body.notes
         if not changes:
             return {key: value for key, value in current.items() if key != "request_digest"}
-        return require(repo.update_appointment(appointment_id, changes), "Atendimento")
+        updated = require(repo.update_appointment(appointment_id, changes), "Atendimento")
+        if changes.get("status") == "cancelled":
+            enqueue(repo.connection, tenant_id, "cancellation", str(appointment_id), identity.user_id)
+        elif moving:
+            enqueue(repo.connection, tenant_id, "confirmation", appointment_ref(updated), identity.user_id)
+        return updated
 
 
 @router.post("/blocks", status_code=201)

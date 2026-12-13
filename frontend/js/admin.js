@@ -14,6 +14,7 @@ const pages = [
   ['/admin/acessos', 'Acessos por usuário', 'access'],
   ['/admin/solicitacoes', 'Solicitações', 'requests'],
   ['/admin/cobrancas', 'Cobranças', 'billing'],
+  ['/admin/consumo-ia', 'Consumo de IA', 'ai-usage'],
 ];
 
 const clientsPath = '/admin/clients';
@@ -295,6 +296,9 @@ void boot('admin', async (context) => {
   } else if (view === 'billing') {
     const {renderBillingAdmin} = await import('./billing-admin.js');
     await renderBillingAdmin(screen);
+  } else if (view === 'ai-usage') {
+    const {renderAiUsageAdmin} = await import('./ai-usage-admin.js');
+    await renderAiUsageAdmin(screen, canEdit);
   } else {
     await companyManagement(canEdit, context.user_id);
   }

@@ -588,3 +588,21 @@ def reports(tenant_id: UUID, database: Data, identity: CurrentUser,
             "low_stock": [item for item in stock if item["low_stock"]],
             "expiring_stock": [item for item in stock if item["expiring"]],
         }
+
+
+@router.post("/sales/{sale_id}/email", status_code=202)
+def email_receipt(tenant_id: UUID, sale_id: UUID, database: Data, identity: CurrentUser) -> dict:
+    from .emails import enqueue
+
+    with clinic(database, identity, tenant_id) as repo:
+        sale = sale_detail(repo, sale_id)
+        if sale["status"] != "closed" or not sale["client_id"]:
+            raise HTTPException(409, "Só comandas fechadas e com cliente têm recibo.")
+        return {"queued": enqueue(repo.connection, tenant_id, "receipt", f"{sale_id}:{_today():%Y%m%d}", identity.user_id)}
+
+
+@router.get("/emails")
+def recent_emails(tenant_id: UUID, database: Data, identity: CurrentUser) -> list[dict]:
+    with clinic(database, identity, tenant_id, admin=True) as repo:
+        return _rows(repo, """SELECT kind, status, last_error, created_at, sent_at FROM clinic_manager.email_outbox
+            WHERE tenant_id = :tenant ORDER BY id DESC LIMIT 50""")

@@ -23,6 +23,8 @@ from .modules.asaas import AsaasClient, AsaasConfig
 from .modules.barber_bot.routes import router as barber_attendance_router
 from .modules.billing import router as billing_router
 from .modules.catalog import router as catalog_router
+from .modules.clinic_manager.assistant import admin_router as clinic_ai_admin_router
+from .modules.clinic_manager.assistant import router as clinic_assistant_router
 from .modules.clinic_manager.finance import router as clinic_finance_router
 from .modules.clinic_manager.records import router as clinic_records_router
 from .modules.clinic_manager.routes import router as clinic_router
@@ -66,6 +68,7 @@ PAGES = {
     "admin/acessos": "admin/acessos.html",
     "admin/solicitacoes": "admin/solicitacoes.html",
     "admin/cobrancas": "admin/cobrancas.html",
+    "admin/consumo-ia": "admin/consumo-ia.html",
 }
 LANDING_FILES = {
     "config.js", "script.js", "styles.css", "assets/logo-mark.svg", "assets/favicon.svg",
@@ -168,6 +171,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 )
             worker = start_barber_bot(config, database)
             clinic_worker = start_clinic_bot(config, database)
+            clinic_mail = start_clinic_mail(config, database, getattr(app.state, 'first_access_mailer', None))
             try:
                 yield
             finally:
@@ -175,6 +179,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     worker.stop()
                 if clinic_worker:
                     clinic_worker.stop()
+                if clinic_mail:
+                    clinic_mail.stop()
                 if database:
                     database.engine.dispose()
 
@@ -268,6 +274,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(clinic_records_router)
     app.include_router(clinic_finance_router)
     app.include_router(clinic_whatsapp_router)
+    app.include_router(clinic_assistant_router)
+    app.include_router(clinic_ai_admin_router)
     app.include_router(clinic_webhook_router)
     app.include_router(integrations_webhook_router)
     app.include_router(site_chat_router)
@@ -357,5 +365,16 @@ def start_clinic_bot(config: Settings, database: Database | None):
     engine = Engine(database, chat_from_settings(config, http), http,
                     EngineSettings(key, config.whatsapp_service_url, config.clinic_whatsapp_daily_limit))
     worker = ClinicWorker(engine)
+    worker.start()
+    return worker
+
+
+def start_clinic_mail(config: Settings, database: Database | None, mailer):
+    """E-mails do Clinic Manager pelo Zoho já configurado. Sem Zoho, os pedidos ficam na fila."""
+    from .modules.clinic_manager.emails import ClinicMailWorker
+
+    if not (config.clinic_worker_enabled and database and mailer):
+        return None
+    worker = ClinicMailWorker(database, mailer)
     worker.start()
     return worker

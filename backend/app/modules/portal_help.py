@@ -67,6 +67,8 @@ class HelpRequest(BaseModel):
     messages: list[HelpMessage] = Field(min_length=1, max_length=MAX_TURNS)
     # Tela em que a pessoa está (ex.: "/portal/produtos#agenda"), para a IA situar a resposta.
     page: Annotated[str, StringConstraints(strip_whitespace=True, max_length=160)] = ""
+    # Ferramenta aberta (ex.: "barbearia"): a resposta prioriza a parte do manual sobre ela.
+    tool: Annotated[str, StringConstraints(pattern=r"^[a-z0-9-]{0,40}$")] = ""
 
     @field_validator("messages")
     @classmethod
@@ -88,8 +90,11 @@ def manual() -> str:
     return MANUAL.read_text(encoding="utf-8").strip()
 
 
-def system_prompt(page: str) -> str:
+def system_prompt(page: str, tool: str = "") -> str:
     where = f"\nA pessoa está agora nesta tela do portal: {page}\n" if page else ""
+    if tool:
+        where += (f"Ferramenta aberta: {tool}. Priorize a parte do manual sobre essa ferramenta e só use outras "
+                  "partes se a pergunta for sobre elas.\n")
     return f"{RULES}{where}\nMANUAL DO USUÁRIO\n{manual()}"
 
 
@@ -124,7 +129,7 @@ def help_chat(body: HelpRequest, identity: CurrentUser, request: Request) -> Hel
 
     payload = {
         "model": settings.bot_openai_model,
-        "messages": [{"role": "system", "content": system_prompt(body.page)},
+        "messages": [{"role": "system", "content": system_prompt(body.page, body.tool)},
                      *({"role": item.role, "content": item.content} for item in body.messages)],
         "temperature": 0.2,
         "max_tokens": MAX_REPLY_TOKENS,

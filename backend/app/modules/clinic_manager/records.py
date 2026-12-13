@@ -434,3 +434,16 @@ def decide_budget(tenant_id: UUID, budget_id: UUID, decision: str, database: Dat
                       WHERE tenant_id = :tenant AND id = :id RETURNING id""",
              id=budget_id, status="approved" if decision == "approve" else "rejected")
         return _budgets(repo, "AND budget.id = :id", id=budget_id)[0]
+
+
+@router.post("/budgets/{budget_id}/email", status_code=202)
+def email_budget(tenant_id: UUID, budget_id: UUID, database: Data, identity: CurrentUser) -> dict:
+    from datetime import date as _date
+
+    from .emails import enqueue
+
+    with clinic(database, identity, tenant_id) as repo:
+        require(repo._one("SELECT id FROM clinic_manager.budgets WHERE tenant_id = :tenant AND id = :id", id=budget_id),
+                "Orçamento")
+        queued = enqueue(repo.connection, tenant_id, "budget", f"{budget_id}:{_date.today():%Y%m%d}", identity.user_id)
+        return {"queued": queued}

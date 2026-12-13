@@ -138,6 +138,7 @@ const adminRoutes = [
   ['admin/acessos', 'Acessos por usuário', 'access'],
   ['admin/solicitacoes', 'Solicitações de ferramentas', 'requests'],
   ['admin/cobrancas', 'Cobranças por empresa', 'billing'],
+  ['admin/consumo-ia', 'Consumo de IA', 'ai-usage'],
 ];
 
 async function generatePages(templateFile, routes, common = {}) {

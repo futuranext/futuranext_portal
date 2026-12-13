@@ -28,6 +28,7 @@ from sqlalchemy.exc import IntegrityError
 from ...database import Database
 from ..bot_channel import unseal
 from .ai import AIUnavailable, Chat, Usage
+from .emails import appointment_ref, enqueue
 from .models import CLINIC_TZ, local_bounds, phone_number
 from .repository import ClinicRepository, Record
 
@@ -473,7 +474,7 @@ class Tools:
                 return "Não foi possível: o horário está em cima da hora. Ofereça outro."
             _check_time(repo, staff["id"], start, end, fit_in=False)
             room = _room_for(repo, procedure, None, None, start, end)
-            repo.insert_appointment({
+            created = repo.insert_appointment({
                 "kind": "appointment", "status": "scheduled", "unit_id": None, "professional_id": staff["id"],
                 "procedure_id": procedure["id"], "client_id": client["id"], "room_id": room,
                 "equipment_id": procedure["equipment_id"], "starts_at": start, "ends_at": end,
@@ -481,6 +482,7 @@ class Tools:
                 "notes": "Agendado pelo WhatsApp", "source": "whatsapp", "fit_in": False, "package_id": None,
                 "request_id": request, "request_digest": sha256(f"whatsapp:{request}".encode()).hexdigest(),
             })
+            enqueue(store.connection, self.turn.tenant, "confirmation", appointment_ref(created))
         return f"Agendado: {procedure['name']} em {local_day(start)} às {local_time(start)}."
 
     def _move(self, pending: dict[str, Any]) -> str:
@@ -498,8 +500,9 @@ class Tools:
             _check_time(repo, professional, start, end, fit_in=False)
             procedure = repo.catalog_item("procedures", item["procedure_id"])
             room = _room_for(repo, procedure, None, item["unit_id"], start, end, item["id"])
-            repo.update_appointment(item["id"], {"starts_at": start, "ends_at": end, "professional_id": professional,
-                                                 "room_id": room, "status": "scheduled", "reminded_at": None})
+            moved = repo.update_appointment(item["id"], {"starts_at": start, "ends_at": end, "professional_id": professional,
+                                                         "room_id": room, "status": "scheduled", "reminded_at": None})
+            enqueue(store.connection, self.turn.tenant, "confirmation", appointment_ref(moved))
         return f"Remarcado para {local_day(start)} às {local_time(start)}."
 
     def _cancel(self, pending: dict[str, Any]) -> str:
@@ -507,6 +510,7 @@ class Tools:
             item = self._mine(store, pending["agendamento_id"])
             store.clinic.update_appointment(item["id"], {"status": "cancelled",
                                                          "cancel_reason": f"Pelo WhatsApp: {pending.get('motivo', '')}"[:300]})
+            enqueue(store.connection, self.turn.tenant, "cancellation", str(item["id"]))
         return "Cancelado."
 
     def t_confirmar_presenca(self, agendamento_id: str) -> str:

@@ -208,6 +208,14 @@ function budgetRow(base, budget, signal, refresh) {
       actions.push(control);
     }
   }
+  if (budget.status !== 'rejected') {
+    const mail = button('Enviar por e-mail', true);
+    mail.addEventListener('click', runAction(mail, status, async () => {
+      const result = await api(`${base}/budgets/${resource(budget.id)}/email`, {method: 'POST', signal});
+      return result.queued ? 'E-mail na fila de envio (vai só se o cliente autorizou e-mail).' : 'Já enviado hoje.';
+    }));
+    actions.push(mail);
+  }
   const state = budget.expired ? badge('Vencido', 'warn') : badge(budgetStatus[budget.status], budget.status === 'approved' ? 'ok' : budget.status === 'rejected' ? 'off' : '');
   return [dateLabel(budget.created_at), budget.client_name,
     element('ul', {class: 'clinic-answers'}, budget.items.map((item) => element('li', {}, `${item.procedure} · ${item.sessions}× ${money(item.unit_price_cents)}`))),

@@ -115,6 +115,14 @@ function saleEditor(base, sale, model, products, signal, refresh) {
     content.push(element('div', {class: 'form-actions'}, method, amount, parcelsLabel, pay),
       element('div', {class: 'form-actions'}, close, cancel));
   }
+  if (sale.status === 'closed' && sale.client_id) {
+    const mail = button('Enviar recibo por e-mail', true);
+    mail.addEventListener('click', runAction(mail, status, async () => {
+      const result = await api(`${path}/email`, {method: 'POST', signal});
+      return result.queued ? 'Recibo na fila de envio (vai só se o cliente autorizou e-mail).' : 'Recibo já enviado hoje.';
+    }));
+    content.push(element('div', {class: 'form-actions'}, mail));
+  }
   content.push(status);
   const title = sale.status === 'open' ? 'Comanda aberta' : sale.status === 'closed' ? 'Comanda fechada' : 'Comanda cancelada';
   return panel(`${title}${sale.client_name ? ` · ${sale.client_name}` : ''}`, ...content);
@@ -380,4 +388,29 @@ export async function financeView(base, signal) {
   };
   await refresh();
   return holder;
+}
+
+// --- E-mails e consumo de IA (Configurações, administrador) -----------------------------------
+
+const emailKind = {confirmation: 'Confirmação', reminder: 'Lembrete', cancellation: 'Cancelamento', budget: 'Orçamento',
+  receipt: 'Recibo', package_expiry: 'Vencimento de pacote'};
+const emailStatus = {pending: ['Na fila', ''], sent: ['Enviado', 'ok'], skipped: ['Não enviado', 'off'], failed: ['Falhou', 'warn']};
+const skipReason = {NO_CONSENT: 'cliente sem e-mail autorizado', NOT_ACTIVE: 'atendimento não está ativo', NOT_FOUND: 'registro removido',
+  NOT_CANCELLED: 'atendimento não está cancelado', NOT_CLOSED: 'comanda não fechada', NOT_DUE: 'pacote sem sessões a vencer', DELIVERY: 'falha no envio'};
+
+export async function communicationsPanel(base, signal) {
+  const [emails, usage] = await Promise.all([api(`${base}/emails`, {signal}), api(`${base}/ai-usage`, {signal})]);
+  const names = {whatsapp: 'Atendente do WhatsApp', portal: 'Assistente do portal'};
+  return element('div', {class: 'stack'},
+    panel('E-mails para clientes',
+      element('p', {class: 'muted'}, 'Confirmação, lembrete (24 h antes), cancelamento, orçamento, recibo e vencimento de pacote. Só vão para clientes com e-mail autorizado no cadastro e nunca levam dados de saúde.'),
+      table(['Data', 'Tipo', 'Situação'], emails.map((item) => {
+        const [label, tone] = emailStatus[item.status];
+        return [`${dateLabel(item.created_at)} ${hour(item.created_at)}`, emailKind[item.kind],
+          element('span', {}, badge(label, tone), item.last_error ? ` ${skipReason[item.last_error] ?? ''}` : '')];
+      }), 'Nenhum e-mail ainda.')),
+    panel('Uso da inteligência artificial neste mês',
+      table(['Assistente', 'Respostas', 'Falhas', 'Tokens de entrada', 'Tokens de saída'], usage.map((row) => [names[row.assistant],
+        String(row.calls), String(row.failures), row.input_tokens.toLocaleString('pt-BR'), row.output_tokens.toLocaleString('pt-BR')]),
+      'Nenhum uso neste mês.')));
 }

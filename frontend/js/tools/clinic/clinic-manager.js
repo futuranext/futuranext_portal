@@ -6,7 +6,7 @@ import {agendaView} from './agenda.js';
 import {proceduresView, settingsView, structureView, teamView} from './catalog.js';
 import {clientsView} from './clients.js';
 import {budgetsView, templatesPanel} from './records.js';
-import {financeView, salesView, stockView} from './finance.js';
+import {communicationsPanel, financeView, salesView, stockView} from './finance.js';
 import {attendanceView, whatsappView} from './whatsapp.js';
 import {shiftDate, today} from './common.js';
 
@@ -83,12 +83,13 @@ export async function renderClinicManager(target, {tenant, signal, canEdit}) {
     else if (selected === 'procedures') body = proceduresView(model, canEdit, save);
     else if (selected === 'team') body = teamView(model, canEdit, save, canEdit ? await api(`${base}/members`, {signal}).catch(() => []) : []);
     else if (selected === 'structure') body = structureView(model, canEdit, save);
-    else body = element('div', {class: 'stack'}, settingsView(model, canEdit, save), canEdit ? await templatesPanel(base, signal) : null);
+    else body = element('div', {class: 'stack'}, settingsView(model, canEdit, save), canEdit ? await templatesPanel(base, signal) : null,
+      canEdit ? await communicationsPanel(base, signal) : null);
     if (signal?.aborted) return;
     content.replaceChildren(body);
   }
 
-  target.replaceChildren(element('div', {class: 'stack clinic-manager'},
+  target.replaceChildren(element('div', {class: 'stack clinic-manager', 'data-clinic-assistant': tenant.id},
     element('header', {class: 'clinic-heading'}, element('h1', {}, 'Clinic Manager'),
       element('p', {class: 'muted'}, canEdit ? 'Agenda, clientes, procedimentos, equipe e estrutura da clínica.'
         : 'Agenda e clientes da clínica. Cadastros e configurações são alterados pelo administrador.')),

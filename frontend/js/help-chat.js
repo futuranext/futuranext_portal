@@ -4,14 +4,33 @@ import {api} from './client.js';
 import {element} from './ui.js';
 
 const STORAGE = 'futuranext-help-chat';
+// Dentro do Clinic Manager a janela usa o assistente da clínica (manual, chave e limites próprios);
+// nas outras telas, a ajuda geral, priorizando a ferramenta aberta.
+const CLINIC = {
+  storage: 'futuranext-clinic-assistant', title: 'Assistente do Clinic Manager', typing: 'Pensando…',
+  note: 'Respostas com base no manual do Clinic Manager. Não use para dados de saúde de clientes. A IA pode errar.',
+  greeting: 'Olá! Sou o assistente do Clinic Manager. Pergunte como usar a agenda, comandas, estoque, '
+    + 'WhatsApp ou outra tela, por exemplo: "Como vendo um pacote de sessões?"',
+};
+const GENERAL = {
+  storage: STORAGE, title: 'Ajuda do portal', typing: 'Procurando no manual…',
+  note: 'Respostas com base no manual do usuário. A IA pode errar: em caso de dúvida, fale com suporte@futuranext.com.br.',
+  greeting: null,
+};
+
+function currentMode() {
+  const clinic = document.querySelector('[data-clinic-assistant]');
+  if (clinic) return {...CLINIC, path: `/tenants/${encodeURIComponent(clinic.dataset.clinicAssistant)}/clinic/assistant`, tool: 'clinica'};
+  return {...GENERAL, path: '/help/chat', tool: new URLSearchParams(location.search).get('ferramenta') || ''};
+}
 const MAX_TURNS = 20;
 const MAX_CHARS = 1200;
 const GREETING = 'Olá! Sou a ajuda do portal da FuturaNext. Pergunte como usar uma tela ou ferramenta, '
   + 'por exemplo: "Como marco um atendimento como concluído?"';
 
-function load() {
+function load(key = STORAGE) {
   try {
-    const saved = JSON.parse(sessionStorage.getItem(STORAGE) || '[]');
+    const saved = JSON.parse(sessionStorage.getItem(key) || '[]');
     return Array.isArray(saved) ? saved.filter((item) => item && ['user', 'assistant'].includes(item.role)
       && typeof item.content === 'string') : [];
   } catch {
@@ -19,9 +38,9 @@ function load() {
   }
 }
 
-function save(history) {
+function save(history, key = STORAGE) {
   try {
-    sessionStorage.setItem(STORAGE, JSON.stringify(history));
+    sessionStorage.setItem(key, JSON.stringify(history));
   } catch { /* sem armazenamento: a conversa vale só enquanto a janela estiver aberta */ }
 }
 
@@ -43,7 +62,8 @@ function helpIcon() {
 
 export function mountHelpChat() {
   if (document.getElementById('help-chat')) return;
-  let history = load();
+  let mode = currentMode();
+  let history = load(mode.storage);
   let busy = false;
 
   const opener = element('button', {type: 'button', class: 'help-chat-open', 'aria-haspopup': 'dialog',
@@ -61,9 +81,8 @@ export function mountHelpChat() {
     element('div', {class: 'help-chat-panel'},
       element('header', {class: 'help-chat-top'},
         element('div', {},
-          element('h2', {id: 'help-chat-title'}, helpIcon(), 'Ajuda do portal'),
-          element('p', {}, 'Respostas com base no manual do usuário. A IA pode errar: em caso de dúvida, '
-            + 'fale com suporte@futuranext.com.br.'),
+          element('h2', {id: 'help-chat-title'}, helpIcon(), element('span', {class: 'help-chat-title-text'}, 'Ajuda do portal')),
+          element('p', {class: 'help-chat-note'}, GENERAL.note),
         ),
         element('div', {class: 'help-chat-actions'}, restart, close),
       ),
@@ -78,9 +97,9 @@ export function mountHelpChat() {
   }
 
   function draw() {
-    messages.replaceChildren(bubble('assistant', GREETING), ...history.map((item) => bubble(item.role, item.content)));
+    messages.replaceChildren(bubble('assistant', mode.greeting ?? GREETING), ...history.map((item) => bubble(item.role, item.content)));
     if (busy) messages.append(element('div', {class: 'help-chat-message assistant typing'},
-      element('div', {class: 'help-chat-bubble'}, 'Procurando no manual…')));
+      element('div', {class: 'help-chat-bubble'}, mode.typing)));
     messages.scrollTop = messages.scrollHeight;
     send.disabled = busy;
     input.disabled = busy;
@@ -90,22 +109,23 @@ export function mountHelpChat() {
     busy = true;
     status.textContent = '';
     history = [...history, {role: 'user', content: text}].slice(-MAX_TURNS);
-    save(history);
+    save(history, mode.storage);
     draw();
     try {
-      const answer = await api('/help/chat', {method: 'POST', timeoutMs: 45000,
-        body: {messages: history, page: (location.pathname + location.hash).slice(0, 160)}});
+      const body = {messages: history, page: (location.pathname + location.hash).slice(0, 160)};
+      if (mode.tool && mode.path === '/help/chat') body.tool = mode.tool;
+      const answer = await api(mode.path, {method: 'POST', timeoutMs: 45000, body});
       history = [...history, {role: 'assistant', content: answer.reply}].slice(-MAX_TURNS);
       // O histórico precisa começar por uma pergunta.
       while (history.length && history[0].role !== 'user') history.shift();
-      save(history);
+      save(history, mode.storage);
       status.textContent = answer.remaining <= 5 ? `Você ainda pode fazer ${answer.remaining} pergunta(s) hoje.` : '';
     } catch (error) {
       history = history.slice(0, -1);
-      save(history);
+      save(history, mode.storage);
       input.value = text;
       status.textContent = error?.status === 429
-        ? 'Você chegou ao limite de 30 perguntas por dia. Volte amanhã ou escreva para suporte@futuranext.com.br.'
+        ? 'O limite de perguntas de hoje foi atingido. Volte amanhã ou escreva para suporte@futuranext.com.br.'
         : error?.status === 503
           ? 'A ajuda está indisponível agora. Tente de novo em instantes ou escreva para suporte@futuranext.com.br.'
           : error?.message || 'A ajuda não respondeu agora. Tente de novo.';
@@ -132,7 +152,7 @@ export function mountHelpChat() {
   restart.addEventListener('click', () => {
     if (busy) return;
     history = [];
-    save(history);
+    save(history, mode.storage);
     status.textContent = '';
     draw();
     input.focus();
@@ -143,6 +163,15 @@ export function mountHelpChat() {
   });
   dialog.addEventListener('close', () => opener.focus());
   opener.addEventListener('click', () => {
+    const next = currentMode();
+    if (next.storage !== mode.storage) {
+      mode = next;
+      history = load(mode.storage);
+    } else {
+      mode = next;
+    }
+    dialog.querySelector('.help-chat-title-text').textContent = mode.title;
+    dialog.querySelector('.help-chat-note').textContent = mode.note;
     draw();
     dialog.showModal();
     input.focus();
