@@ -25,12 +25,30 @@ function save(history) {
   } catch { /* sem armazenamento: a conversa vale só enquanto a janela estiver aberta */ }
 }
 
+// Ícone de balão de conversa com ponto de interrogação (decorativo: o botão tem rótulo próprio).
+function helpIcon() {
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(ns, 'svg');
+  for (const [name, value] of Object.entries({viewBox: '0 0 24 24', width: '24', height: '24', fill: 'none',
+    stroke: 'currentColor', 'stroke-width': '2', 'stroke-linecap': 'round', 'stroke-linejoin': 'round',
+    'aria-hidden': 'true', focusable: 'false', class: 'help-chat-icon'})) svg.setAttribute(name, value);
+  for (const d of ['M21 11.5a8.4 8.4 0 0 1-9 8.4 8.6 8.6 0 0 1-3.8-.9L3 20.5l1.5-4.6A8.4 8.4 0 1 1 21 11.5z',
+    'M9.6 9.2a2.5 2.5 0 0 1 4.8.8c0 1.7-2.4 2.2-2.4 3.6', 'M12 16.6h.01']) {
+    const path = document.createElementNS(ns, 'path');
+    path.setAttribute('d', d);
+    svg.append(path);
+  }
+  return svg;
+}
+
 export function mountHelpChat() {
   if (document.getElementById('help-chat')) return;
   let history = load();
   let busy = false;
 
-  const opener = element('button', {type: 'button', class: 'help-chat-open', 'aria-haspopup': 'dialog'}, 'Ajuda');
+  const opener = element('button', {type: 'button', class: 'help-chat-open', 'aria-haspopup': 'dialog',
+    'aria-label': 'Abrir a ajuda do portal', title: 'Ajuda do portal'},
+  helpIcon(), element('span', {class: 'help-chat-open-label'}, 'Ajuda'));
   const messages = element('div', {class: 'help-chat-messages', role: 'log', 'aria-live': 'polite'});
   const input = element('textarea', {rows: 2, maxlength: MAX_CHARS, placeholder: 'Escreva sua dúvida sobre o portal',
     'aria-label': 'Sua dúvida'});
@@ -43,7 +61,7 @@ export function mountHelpChat() {
     element('div', {class: 'help-chat-panel'},
       element('header', {class: 'help-chat-top'},
         element('div', {},
-          element('h2', {id: 'help-chat-title'}, 'Ajuda do portal'),
+          element('h2', {id: 'help-chat-title'}, helpIcon(), 'Ajuda do portal'),
           element('p', {}, 'Respostas com base no manual do usuário. A IA pode errar: em caso de dúvida, '
             + 'fale com suporte@futuranext.com.br.'),
         ),
