@@ -23,6 +23,7 @@ from .modules.asaas import AsaasClient, AsaasConfig
 from .modules.barber_bot.routes import router as barber_attendance_router
 from .modules.billing import router as billing_router
 from .modules.catalog import router as catalog_router
+from .modules.clinic_manager.routes import router as clinic_router
 from .modules.cotacao import CotacaoService
 from .modules.cotacao import router as cotacao_router
 from .modules.fiscal import router as fiscal_router
@@ -256,6 +257,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(bot_webhook_router)
     app.include_router(barber_attendance_router)
     app.include_router(cotacao_router)
+    app.include_router(clinic_router)
     app.include_router(integrations_webhook_router)
     app.include_router(site_chat_router)
     app.include_router(portal_help_router)

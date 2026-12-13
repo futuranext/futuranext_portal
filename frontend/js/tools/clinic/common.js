@@ -1,0 +1,98 @@
+// Utilitários exclusivos do Clinic Manager (não compartilhados com o Barber Manager).
+import {element} from '../../ui.js';
+
+export const timeZone = 'America/Sao_Paulo';
+const parts = new Intl.DateTimeFormat('en-CA', {
+  timeZone, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+});
+const currency = new Intl.NumberFormat('pt-BR', {style: 'currency', currency: 'BRL'});
+export const longDay = new Intl.DateTimeFormat('pt-BR', {timeZone: 'UTC', weekday: 'long', day: '2-digit', month: 'long'});
+const shortDate = new Intl.DateTimeFormat('pt-BR', {timeZone, day: '2-digit', month: '2-digit', year: 'numeric'});
+
+export const weekdays = ['Segunda-feira', 'Terça-feira', 'Quarta-feira', 'Quinta-feira', 'Sexta-feira', 'Sábado', 'Domingo'];
+export const statusLabel = {
+  scheduled: 'Agendado', confirmed: 'Confirmado', checked_in: 'Chegou', completed: 'Concluído',
+  cancelled: 'Cancelado', no_show: 'Falta', blocked: 'Bloqueado',
+};
+export const nextActions = {
+  scheduled: [['confirmed', 'Confirmar'], ['checked_in', 'Registrar chegada'], ['no_show', 'Registrar falta']],
+  confirmed: [['checked_in', 'Registrar chegada'], ['no_show', 'Registrar falta']],
+  checked_in: [['completed', 'Concluir atendimento']],
+};
+
+export const money = (cents) => currency.format((cents ?? 0) / 100);
+export const toCents = (value) => Math.round(Number(String(value || '0').replace(/\./g, '').replace(',', '.')) * 100);
+export const centsInput = (cents) => ((cents ?? 0) / 100).toFixed(2).replace('.', ',');
+export const percent = (bp) => `${((bp ?? 0) / 100).toLocaleString('pt-BR', {maximumFractionDigits: 2})}%`;
+
+export function local(value) {
+  const map = Object.fromEntries(parts.formatToParts(new Date(value)).map(({type, value: part}) => [type, part]));
+  return `${map.year}-${map.month}-${map.day}T${map.hour}:${map.minute}`;
+}
+
+export const hour = (value) => local(value).slice(11);
+export const dateLabel = (value) => (value ? shortDate.format(new Date(value)) : '—');
+export const today = () => local(new Date()).slice(0, 10);
+
+export function shiftDate(day, days) {
+  const date = new Date(`${day}T00:00:00Z`);
+  date.setUTCDate(date.getUTCDate() + days);
+  return date.toISOString().slice(0, 10);
+}
+
+export function formatPhone(digits) {
+  if (!digits) return '';
+  const national = digits.startsWith('55') ? digits.slice(2) : digits;
+  if (national.length === 11) return `(${national.slice(0, 2)}) ${national.slice(2, 7)}-${national.slice(7)}`;
+  if (national.length === 10) return `(${national.slice(0, 2)}) ${national.slice(2, 6)}-${national.slice(6)}`;
+  return digits;
+}
+
+export function requestId() {
+  if (crypto.randomUUID) return crypto.randomUUID();
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = [...bytes].map((byte) => byte.toString(16).padStart(2, '0')).join('');
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
+export const byId = (items) => new Map((items ?? []).map((item) => [item.id, item]));
+export const options = (items, label = (item) => item.name) => (items ?? []).map((item) => [item.id, label(item)]);
+export const activeOnly = (items) => (items ?? []).filter((item) => item.active);
+
+export function table(headers, rows, empty = 'Nada cadastrado ainda.') {
+  if (!rows.length) return element('p', {class: 'muted'}, empty);
+  return element('div', {class: 'clinic-table-wrap'}, element('table', {class: 'clinic-table'},
+    element('thead', {}, element('tr', {}, headers.map((name) => element('th', {scope: 'col'}, name)))),
+    element('tbody', {}, rows.map((cells) => element('tr', {}, cells.map((cell) => element('td', {}, cell))))),
+  ));
+}
+
+export function badge(text, tone = '') {
+  return element('span', {class: `clinic-badge ${tone}`.trim()}, text);
+}
+
+// Formulário em <details>: abre para cadastrar ou editar sem sair da lista.
+export function disclosure(title, ...content) {
+  return element('details', {class: 'clinic-disclosure'}, element('summary', {}, title), ...content);
+}
+
+// Botão "Editar" que abre o formulário num espaço próprio acima da tabela (não dentro da célula).
+export function editorSlot() {
+  const slot = element('div', {class: 'clinic-editor'});
+  const open = (title, form) => {
+    const close = element('button', {type: 'button', class: 'button secondary'}, 'Fechar');
+    close.addEventListener('click', () => slot.replaceChildren());
+    slot.replaceChildren(element('section', {class: 'clinic-editor-panel', 'aria-label': title},
+      element('div', {class: 'clinic-editor-top'}, element('h3', {}, title), close), form));
+    slot.scrollIntoView({behavior: 'smooth', block: 'nearest'});
+    slot.querySelector('input, select, textarea')?.focus();
+  };
+  const editButton = (title, makeForm) => {
+    const control = element('button', {type: 'button', class: 'button secondary'}, 'Editar');
+    control.addEventListener('click', () => open(title, makeForm()));
+    return control;
+  };
+  return {slot, editButton};
+}

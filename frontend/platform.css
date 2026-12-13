@@ -273,3 +273,42 @@ body.wide-tool .workspace-layout { grid-template-columns: 10rem minmax(0, 1fr); 
 .help-chat-status { min-height: 1.6rem; padding: .3rem 1rem .6rem; background: #fff; color: var(--muted); font-size: .8rem; }
 @media (max-width: 560px) { .help-chat-open { right: .75rem; bottom: .75rem; padding: .45rem; } .help-chat-open-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; } .help-chat { width: 100vw; } .help-chat-top { flex-direction: column-reverse; } .help-chat-actions { align-self: flex-end; } }
 @media print { .help-chat-open, .help-chat { display: none !important; } }
+/* Clinic Manager: seletores exclusivos (.clinic-*), sem alterar estilos de outras ferramentas. */
+.clinic-heading h1 { font-size: 1.6rem; }
+.clinic-tabs .button[aria-current="page"] { background: var(--navy); color: #fff; border-color: var(--navy); }
+.clinic-table-wrap { overflow-x: auto; }
+.clinic-table { width: 100%; border-collapse: collapse; font-size: .9rem; }
+.clinic-table th, .clinic-table td { padding: .55rem .6rem; border-bottom: 1px solid var(--border); text-align: left; vertical-align: top; }
+.clinic-table th { color: var(--muted); font-size: .78rem; font-weight: 700; text-transform: uppercase; letter-spacing: .02em; }
+.clinic-badge { display: inline-block; padding: .1rem .5rem; border-radius: 999px; background: #eef2f4; color: var(--ink); font-size: .75rem; font-weight: 700; white-space: nowrap; }
+.clinic-badge.ok { background: var(--pale-green); color: #0b5d3b; }
+.clinic-badge.warn { background: #fff3d6; color: #7a4b00; }
+.clinic-badge.info { background: #e3f0fb; color: #164a72; }
+.clinic-badge.off { background: #f1f1f1; color: #5c5c5c; }
+.clinic-disclosure { border: 1px solid var(--border); border-radius: 10px; padding: .5rem .75rem; background: #fff; }
+.clinic-disclosure > summary { cursor: pointer; font-weight: 700; }
+.clinic-disclosure[open] > summary { margin-bottom: .6rem; }
+.clinic-board { display: grid; grid-template-columns: repeat(auto-fill, minmax(17rem, 1fr)); gap: .9rem; }
+.clinic-column { display: flex; flex-direction: column; gap: .6rem; }
+.clinic-column h3 { font-size: 1rem; padding-bottom: .3rem; border-bottom: 2px solid var(--green); }
+.clinic-entry { display: flex; flex-direction: column; gap: .35rem; padding: .7rem .8rem; border: 1px solid var(--border); border-left: 4px solid var(--navy); border-radius: 10px; background: #fff; }
+.clinic-entry header { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; }
+.clinic-entry.confirmed, .clinic-entry.completed { border-left-color: var(--green); }
+.clinic-entry.checked_in { border-left-color: #2f7fc1; }
+.clinic-entry.no_show { border-left-color: #d08a00; }
+.clinic-entry.cancelled, .clinic-entry.blocked { border-left-color: #9a9a9a; opacity: .85; }
+.clinic-entry .form-actions { flex-wrap: wrap; gap: .35rem; }
+.clinic-entry .button { min-height: 2rem; padding: .2rem .6rem; font-size: .8rem; }
+.clinic-entry input[type="text"], .clinic-entry input[type="datetime-local"] { min-height: 2rem; font-size: .8rem; }
+.clinic-inline { display: inline-flex; flex-wrap: wrap; align-items: center; gap: .35rem; }
+.clinic-slots { display: flex; flex-wrap: wrap; gap: .4rem; }
+.clinic-slots .button { min-height: 2.1rem; padding: .25rem .7rem; font-size: .85rem; }
+@media print { .clinic-tabs, .clinic-disclosure, .clinic-entry .form-actions { display: none !important; } }
+.clinic-booking > summary { font-size: 1.1rem; }
+.clinic-more > summary { cursor: pointer; color: var(--muted); font-size: .8rem; }
+.clinic-more[open] > summary { margin-bottom: .35rem; }
+.clinic-editor-panel { display: flex; flex-direction: column; gap: .6rem; padding: .9rem 1rem; border: 2px solid var(--green); border-radius: 12px; background: #fff; }
+.clinic-editor-top { display: flex; justify-content: space-between; align-items: center; gap: .6rem; }
+.clinic-editor-top h3 { font-size: 1.05rem; }
+.clinic-table .button { min-height: 2rem; padding: .2rem .7rem; font-size: .82rem; }
+@media (max-width: 720px) { .clinic-tabs { flex-wrap: nowrap; overflow-x: auto; padding-bottom: .3rem; } .clinic-tabs .button { flex: none; } }

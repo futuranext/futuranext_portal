@@ -3,7 +3,7 @@ import {element, link, muted, notice, panel} from '../ui.js';
 const modules = {
   nfse: async () => (await import('./fiscal.js')).renderFiscal,
   'nfse-consulta': async () => (await import('./fiscal.js')).renderFiscal,
-  clinica: async () => (await import('./agenda.js')).renderAgenda,
+  clinica: async () => (await import('./clinic/clinic-manager.js')).renderClinicManager,
   barbearia: async () => (await import('./agenda.js')).renderAgenda,
   whatsapp: async () => (await import('./whatsapp.js')).renderWhatsApp,
   'cotacao-seguros': async () => (await import('./cotacao.js')).renderCotacao,

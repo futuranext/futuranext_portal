@@ -274,6 +274,10 @@ O painel manual funciona. O chatbot conversacional e sua ligação com o WhatsAp
 
 **Atendente de IA (`0019`).** Uma thread da própria API (`backend/app/modules/barber_bot/`) consome a fila, monta as instruções a partir do fluxo da empresa e dos cadastros, conversa com a OpenAI (`FN_BOT_OPENAI_API_KEY`, a mesma chave do bot da Equinos) e responde pelo WhatsApp da empresa. Consulta horários livres, agenda, remarca e cancela sempre com confirmação do cliente numa mensagem seguinte, e transfere para a equipe quando necessário. O bot usa o contexto restrito `futuranext.bot_scope` (empresa ativa, licenciada e com canal), sem usuário. A aba **Atendimentos** mostra as conversas, permite pausar o assistente, assumir, responder e devolver ao bot. Desde a `0020`, envia lembrete antes do horário e uma mensagem de resgate a quem não confirmou; a aba Agenda tem quadro do dia por barbeiro, filtro e botão Atualizar. Detalhes em [BARBER_MANAGER.md](docs/BARBER_MANAGER.md#132-atendente-de-ia-pelo-whatsapp-0019).
 
+### Clinic Manager
+
+Slug `clinica` (produto **Clinic Manager** desde a `0024`), independente do Barber Manager: schema privado `clinic_manager`, módulo `backend/app/modules/clinic_manager/` (rotas `/api/v1/tenants/{tenant_id}/clinic`) e telas em `frontend/js/tools/clinic/`. Fase 1: procedimentos, equipe e expediente, unidades, salas, equipamentos, clientes e agenda com horários livres, sala automática, encaixe, bloqueios e auditoria própria. Recepção (`cliente_usuario`) opera clientes e agenda; cadastros exigem `cliente_admin`. Especificação, decisões, isolamento e próximas fases em [CLINIC_MANAGER.md](docs/CLINIC_MANAGER.md).
+
 ### CCP e PetCamp
 
 Slugs `nfse` e `nfse-consulta`. Base `/api/v1/tenants/{tenant_id}/tools/{tool_slug}/fiscal`.

@@ -1,0 +1,104 @@
+# Clinic Manager
+
+Produto `clinica` da FuturaNext (antes "Chatbot para Clínicas de Estética"), independente do Barber Manager. Este documento reúne a especificação funcional, a arquitetura, as decisões e o andamento por fase.
+
+## 1. Decisões do responsável (13/12/2026)
+
+| # | Decisão |
+| --- | --- |
+| C1 | A especificação funcional usa os dados e rotinas comuns em softwares de gestão de clínicas de estética do mercado (seção 3). |
+| C2 | O chat de ajuda responde com a base de conhecimento da ferramenta que estiver aberta. Dentro do Clinic Manager, o assistente é o da clínica, com chave, limites e consumo próprios. |
+| C3 | No início, um WhatsApp por ferramenta. Como o serviço central tem uma instância por empresa, uma empresa com Barber Manager e Clinic Manager não pode ligar os dois atendentes no mesmo número: o segundo é recusado com orientação. |
+| C4 | O responsável cria uma chave OpenAI exclusiva (`FN_CLINIC_OPENAI_API_KEY`). Sem ela, as funções de IA do Clinic Manager ficam indisponíveis e a operação manual continua. |
+
+As diretrizes de independência (não alterar o Barber Manager, schema próprio, chave própria, nenhuma publicação automática) estão no pedido original e valem sobre qualquer item abaixo.
+
+## 2. Arquitetura e isolamento
+
+| Camada | Clinic Manager | Compartilhado (núcleo) |
+| --- | --- | --- |
+| Banco | Schema privado `clinic_manager` (migrações `0024+`), RLS forçada, grants mínimos ao `fn_app`, sem acesso pela Data API (`anon`, `authenticated`, `service_role` revogados) | `futuranext.organizations`, licença (`futuranext.can_use_tool`) |
+| API | `backend/app/modules/clinic_manager/` (rotas em `/api/v1/tenants/{empresa}/clinic`) | Sessão, MFA, `tenant_repository`, `require_tool` |
+| Interface | `frontend/js/tools/clinic/` e estilos `.clinic-*` | Registro de ferramentas (`tools/index.js`), componentes de `ui.js` |
+| Auditoria | `clinic_manager.audit_log` (quem, quando, tabela, registro e nomes das colunas alteradas, sem valores) | — |
+
+Regras de acesso no banco: cadastros (unidades, salas, equipamentos, profissionais, procedimentos, expediente, configurações) exigem `cliente_admin` da empresa com a ferramenta; clientes e agenda podem ser operados por qualquer usuário da empresa com a ferramenta (recepção). A auditoria só é lida pelo administrador.
+
+O Clinic Manager não importa `barber_bot`, `agenda`, `agenda_models`, `agenda_repository` nem `tool_flow`. As tabelas `futuranext.agenda_*` não recebem dados da clínica.
+
+Alterações no núcleo (fase 1): nome comercial do produto `clinica`, revisão esperada em `database.ready()`, inclusão do router em `main.py` e a linha `clinica` do registro de ferramentas do frontend. A rota antiga `/tools/clinica/agenda` continua no código do módulo compartilhado de agenda (não foi alterado), mas a interface não a usa mais.
+
+**Dados existentes.** Em 13/12/2026, a Estética Paraíso (única empresa com `clinica`) tinha 0 linhas nas tabelas `futuranext.agenda_*`. Não há dados a migrar; a licença e os vínculos foram preservados. Se surgirem dados antes da publicação, a migração precisa de uma etapa própria, restrita a `tool_slug = 'clinica'`, idempotente e conferida por contagem.
+
+## 3. Especificação funcional
+
+Funções comuns no mercado de gestão de clínicas de estética, organizadas pela fase em que entram.
+
+### Fase 1 — base operacional (implementada)
+
+- **Procedimentos:** nome, categoria, descrição, duração, preço, protocolo (sessões recomendadas e intervalo), equipamento usado, necessidade de sala, exigência de anamnese, preparo e cuidados, permissão para agendamento automático e quem realiza.
+- **Equipe:** profissionais com especialidade, registro no conselho, contato, comissão padrão e procedimentos que realizam.
+- **Expediente:** por profissional e dia da semana, com vários turnos; não sobrepõe; não encolhe se deixar atendimento futuro fora.
+- **Estrutura:** unidades (opcional), salas e equipamentos (com próxima manutenção).
+- **Clientes:** nome, nome social, celular, e-mail, nascimento, CPF validado e único, gênero, endereço, origem, observações administrativas, autorização de contato por WhatsApp e por e-mail (com data do consentimento), histórico, faltas, último e próximo atendimento, busca por nome, celular ou CPF.
+- **Agenda:** horários livres por procedimento (expediente do profissional, agenda, sala livre e equipamento livre), agendamento com escolha automática de sala, encaixe fora do expediente, situações `agendado → confirmado → chegou → concluído`, falta e cancelamento com motivo, remarcação, bloqueios de profissional, sala ou equipamento, quadro do dia por profissional e total previsto. O banco impede sobreposição por profissional, sala e equipamento, e pedidos repetidos (mesmo `request_id`) não duplicam.
+- **Configurações:** antecedência mínima (para o atendimento automático), horizonte da agenda, prazo de cancelamento e intervalo entre horários.
+
+### Fase 2 — clínico e comercial
+
+- **Anamnese:** modelos por empresa (perguntas sim/não, texto, escolha), ficha preenchida por cliente com versão e assinatura de ciência; alerta na agenda quando o procedimento exige anamnese e o cliente não tem ficha válida.
+- **Prontuário:** evolução por atendimento (texto do profissional, produtos e parâmetros usados), visível só para profissionais e administradores; nunca enviado à IA.
+- **Fotos antes/depois e documentos:** arquivos cifrados, vinculados ao cliente e ao atendimento; termos de consentimento.
+- **Pacotes e sessões:** venda de pacote (procedimento × quantidade, validade), saldo de sessões consumido ao concluir o atendimento, aviso de vencimento.
+- **Orçamentos:** itens, desconto, validade, situação (aberto, aprovado, recusado), conversão em pacote ou agendamentos.
+
+### Fase 3 — financeiro e estoque
+
+- **Comanda:** procedimentos e produtos do atendimento, desconto, formas de pagamento (dinheiro, Pix, débito, crédito em parcelas), taxas da maquininha.
+- **Recebimentos e despesas:** contas a receber e a pagar, categorias, fechamento de caixa do dia.
+- **Comissões:** por profissional e por procedimento, sobre o valor líquido, relatório por período.
+- **Estoque com lotes:** produtos de uso e de venda, lote e validade, baixa por atendimento, alerta de mínimo e de vencimento.
+- **Relatórios:** faturamento, ocupação de agenda e salas, faltas, retorno de clientes, aniversariantes.
+
+### Fase 4 — atendente pelo WhatsApp
+
+- Aba WhatsApp com aceite, QR Code, canal, webhook e credencial criados automaticamente (`/api/v1/integrations/clinic/whatsapp/{empresa}`), status, desconectar, ligar ou desligar o atendente.
+- Fila, worker e sessões próprias (`clinic_manager.*`), com `FN_CLINIC_WORKER_ENABLED` independente do worker do Barber Manager.
+- Consulta de procedimentos, preços, profissionais e horários; agenda, remarca, cancela e confirma com confirmação do cliente; consulta de sessões do pacote; lembretes; recuperação de clientes que autorizaram contato; transferência para a equipe.
+- Bloqueio de conflito: se a empresa também tem o atendente do Barber Manager ligado no mesmo número, a ativação é recusada com orientação.
+
+### Fase 5 — assistente do portal, consumo de IA e e-mails
+
+- Assistente no ícone flutuante das telas do Clinic Manager, com manual próprio da clínica, histórico e limites próprios (`FN_CLINIC_PORTAL_AI_DAILY_LIMIT`), indicadores autorizados, sem dados de saúde.
+- Registro de consumo por requisição (empresa, assistente, modelo, tokens de entrada, saída e cache, tempo, status, custo estimado por tabela de preços editável) e painel com filtros por período, empresa, assistente, modelo e status, para o administrador global.
+- E-mails da clínica pelo Zoho já configurado (confirmação, lembrete, cancelamento, orçamento, recibo, vencimento de pacote), com modelos próprios, deduplicação e preferências do destinatário, sem dados clínicos no corpo.
+
+## 4. Configuração (fases 4 e 5)
+
+```env
+FN_CLINIC_OPENAI_API_KEY=
+FN_CLINIC_OPENAI_MODEL=gpt-4o-mini
+FN_CLINIC_WHATSAPP_BOT_ENABLED=true
+FN_CLINIC_PORTAL_AI_ENABLED=true
+FN_CLINIC_WORKER_ENABLED=true
+FN_CLINIC_WHATSAPP_DAILY_LIMIT=3000
+FN_CLINIC_PORTAL_AI_DAILY_LIMIT=500
+FN_CLINIC_OPENAI_MAX_OUTPUT_TOKENS=1000
+FN_CLINIC_OPENAI_TIMEOUT_SECONDS=30
+```
+
+Nenhuma dessas variáveis recorre às chaves `FN_BOT_*` do Barber Manager.
+
+## 5. Testes e preservação
+
+- `tests/test_clinic_manager_postgres.py`: renomeação sem tocar no Barber Manager, permissões de recepção e administrador, horários livres, agendamento, sobreposição, encaixe, fluxo de situação, remarcação, auditoria sem valores, concorrência e idempotência, salas e bloqueios, expediente protegido, validação e busca de clientes, isolamento entre empresas e entre produtos, e ausência de linhas da clínica nas tabelas `agenda_*`.
+- `tests/test_clinic_availability.py`: cálculo de horários livres, sala, equipamento e alinhamento do passo.
+- A cada fase: suíte completa, lint e comparação das assinaturas (sha256) dos arquivos do Barber Manager e das migrações com o estado de referência (`cfaec24`).
+
+## 6. Publicação e reversão
+
+Publicar só com autorização. A fase 1 exige backup, migração `0024_clinic_manager` e nova imagem da API. Reversão: `alembic downgrade 0023_barber_clients` remove o schema `clinic_manager` e devolve o nome antigo do produto; depois, voltar a imagem anterior da API.
+
+## 7. Sugestões futuras (não implementadas)
+
+- Módulo compartilhado de agenda (`agenda_models.AgendaSlug`) ainda aceita `clinica`; pode ser restringido a `barbearia` numa mudança separada do Barber Manager, se o responsável quiser.
