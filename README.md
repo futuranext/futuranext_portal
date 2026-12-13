@@ -106,6 +106,14 @@ Novas páginas entram no gerador de frontend e, para atendimento pelo backend lo
 - A calculadora, filtros, chat, autorização e exportação têm verificações em `docs/fixtures/landing-dom-smoke.cjs`.
 - A landing pode ser vista por `python -m http.server 5500` na raiz. O login e as páginas autenticadas usam o ambiente completo descrito adiante.
 
+### Chat de ajuda do portal
+
+- `frontend/js/help-chat.js` monta o botão fixo "Ajuda" (ícone de balão) e a janela lateral em todas as telas autenticadas, depois da verificação em duas etapas (`workspace.js`).
+- `POST /api/v1/help/chat` (`backend/app/modules/portal_help.py`) exige sessão aal2 e responde só com o manual `backend/app/modules/help/manual_usuario.md`, sem dados da conta e sem executar ações.
+- Usa a chave e o modelo OpenAI do atendente (`FN_BOT_OPENAI_API_KEY` e `FN_BOT_OPENAI_MODEL`). Limites: 30 perguntas por usuário por dia e o teto diário geral `FN_HELP_CHAT_DAILY_LIMIT` (padrão 3000).
+- O histórico fica só no `sessionStorage` da aba; o servidor não grava a conversa.
+- O manual é empacotado na imagem (`package-data`): mudar o texto exige publicar uma nova imagem da API. O teste `test_portal_help.py` impede termos de infraestrutura no manual.
+
 ## 3. Regras do núcleo multiempresa
 
 ### Empresas, perfis e acessos
