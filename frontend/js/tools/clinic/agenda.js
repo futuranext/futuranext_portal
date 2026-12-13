@@ -37,6 +37,11 @@ function entryCard(item, model, view, save) {
         {method: 'PATCH', body: {status: next}}, `${statusLabel[next]}.`)));
       actions.append(control);
     }
+    if (['checked_in', 'completed'].includes(item.status) && view.openSale) {
+      const sale = button('Comanda', item.status === 'checked_in');
+      sale.addEventListener('click', () => view.openSale(item.id));
+      actions.append(sale);
+    }
     if (['scheduled', 'confirmed', 'checked_in'].includes(item.status)) {
       const reason = element('input', {type: 'text', maxlength: 300, placeholder: 'Motivo do cancelamento', 'aria-label': 'Motivo do cancelamento'});
       const cancel = button('Cancelar', true);

@@ -53,13 +53,15 @@ Funções comuns no mercado de gestão de clínicas de estética, organizadas pe
 - **Pacotes:** venda de N sessões de um procedimento, com valor e validade opcional; o agendamento pode usar uma sessão do pacote (valor zero no atendimento). Sessões concluídas e faltas consomem; agendadas reservam; canceladas devolvem. O banco serializa as reservas da empresa, então não há venda de sessão além do saldo. Pacote com sessão agendada não pode ser cancelado.
 - **Orçamentos:** itens (procedimento × sessões × valor), desconto, validade e observações. Aprovar cria um pacote por item, com o desconto repartido proporcionalmente sem perder centavos; orçamento vencido não pode ser aprovado; decidido não muda.
 
-### Fase 3 — financeiro e estoque
+### Fase 3 — financeiro e estoque (implementada, `0026_clinic_finance`)
 
-- **Comanda:** procedimentos e produtos do atendimento, desconto, formas de pagamento (dinheiro, Pix, débito, crédito em parcelas), taxas da maquininha.
-- **Recebimentos e despesas:** contas a receber e a pagar, categorias, fechamento de caixa do dia.
-- **Comissões:** por profissional e por procedimento, sobre o valor líquido, relatório por período.
-- **Estoque com lotes:** produtos de uso e de venda, lote e validade, baixa por atendimento, alerta de mínimo e de vencimento.
-- **Relatórios:** faturamento, ocupação de agenda e salas, faltas, retorno de clientes, aniversariantes.
+- **Comanda (aba Comandas e caixa):** aberta pelo botão "Comanda" do atendimento em andamento ou concluído (uma por atendimento, já com o procedimento, o profissional e a comissão dele) ou avulsa, para venda de produto ou pacote. Itens: procedimento, produto à venda ou pacote do cliente (cobrado uma vez; a sessão de pacote entra com valor zero e sem comissão). Desconto até o subtotal; pagamentos em dinheiro, Pix, débito, crédito à vista ou parcelado (até 24×), nunca acima do valor em aberto. Fecha só com itens e pagamentos que somam o total; fechada ou cancelada não muda mais. A recepção opera a comanda.
+- **Caixa do dia:** recebido, taxas e líquido por forma de pagamento, comandas fechadas e abertas.
+- **Taxas (Financeiro):** percentual por forma de pagamento, gravado em cada pagamento no momento do registro (alterar a taxa não muda o passado).
+- **Comissões:** percentual do profissional (procedimentos e pacotes) e do produto (quando há vendedor), sobre o valor do item menos a parte proporcional do desconto e das taxas, sem perda de centavos.
+- **Despesas (Financeiro, só administrador):** categoria, fornecedor, vencimento, pagamento e cancelamento; vencidas não pagas aparecem em destaque.
+- **Estoque com lotes:** produtos de uso, de venda ou ambos, unidade, preço, mínimo e comissão. Entradas criam lotes (código, validade, custo); a baixa sai do lote que vence primeiro. A recepção registra consumo em atendimento; a venda baixa ao fechar a comanda; ajuste de contagem e perda são do administrador e pedem motivo. Movimentos são imutáveis; o banco só deixa a recepção baixar saldo existente (`clinic_manager.take_from_lot`), nunca aumentar ou deixar negativo. Avisos de repor e de vencimento em 30 dias.
+- **Relatórios (Financeiro, só administrador):** faturamento bruto, descontos, taxas, receita líquida, comissões, despesas pagas e resultado do período; comissões por profissional; faturamento por procedimento e por forma; agenda (concluídos, cancelados, faltas e taxa de faltas); aniversariantes do mês; clientes sem retorno há mais de 90 dias; estoque a repor ou perto do vencimento.
 
 ### Fase 4 — atendente pelo WhatsApp
 
@@ -94,12 +96,13 @@ Nenhuma dessas variáveis recorre às chaves `FN_BOT_*` do Barber Manager.
 
 - `tests/test_clinic_manager_postgres.py`: renomeação sem tocar no Barber Manager, permissões de recepção e administrador, horários livres, agendamento, sobreposição, encaixe, fluxo de situação, remarcação, auditoria sem valores, concorrência e idempotência, salas e bloqueios, expediente protegido, validação e busca de clientes, isolamento entre empresas e entre produtos, e ausência de linhas da clínica nas tabelas `agenda_*`.
 - `tests/test_clinic_records_postgres.py`: prontuário invisível à recepção (API e banco), profissional ligado ao usuário, usuário de fora recusado, fichas com obrigatórias e alertas, evolução imutável, auditoria sem conteúdo, arquivos cifrados com checagem de tipo e remoção, saldo de pacotes, cancelamento protegido e aprovação de orçamento com desconto repartido.
+- `tests/test_clinic_finance_postgres.py`: lotes por validade, consumo pela recepção, saldo protegido no banco, ajuste e perda do administrador, comanda do atendimento até o fechamento com desconto, parcelas e taxas, baixa de estoque na venda, caixa, despesas e relatório com comissões exatas, pacote cobrado uma vez e sessão sem valor, isolamento entre empresas.
 - `tests/test_clinic_availability.py`: cálculo de horários livres, sala, equipamento e alinhamento do passo.
 - A cada fase: suíte completa, lint e comparação das assinaturas (sha256) dos arquivos do Barber Manager e das migrações com o estado de referência (`cfaec24`).
 
 ## 6. Publicação e reversão
 
-Publicar só com autorização. As fases 1 e 2 exigem backup, migrações `0024_clinic_manager` e `0025_clinic_records` e nova imagem da API. Reversão: `alembic downgrade 0023_barber_clients` remove o schema `clinic_manager` (inclusive fichas, evoluções e arquivos) e devolve o nome antigo do produto; depois, voltar a imagem anterior da API. Com dados reais de clientes, fazer a reversão só a partir do backup.
+Publicar só com autorização. As fases 1 a 3 exigem backup, migrações `0024_clinic_manager`, `0025_clinic_records` e `0026_clinic_finance` e nova imagem da API. Reversão: `alembic downgrade 0023_barber_clients` remove o schema `clinic_manager` (inclusive fichas, evoluções e arquivos) e devolve o nome antigo do produto; depois, voltar a imagem anterior da API. Com dados reais de clientes, fazer a reversão só a partir do backup.
 
 ## 7. Sugestões futuras (não implementadas)
 

@@ -6,6 +6,7 @@ import {agendaView} from './agenda.js';
 import {proceduresView, settingsView, structureView, teamView} from './catalog.js';
 import {clientsView} from './clients.js';
 import {budgetsView, templatesPanel} from './records.js';
+import {financeView, salesView, stockView} from './finance.js';
 import {shiftDate, today} from './common.js';
 
 export async function renderClinicManager(target, {tenant, signal, canEdit}) {
@@ -18,7 +19,8 @@ export async function renderClinicManager(target, {tenant, signal, canEdit}) {
   let selected = 'agenda';
   const content = element('div', {class: 'stack'});
   const feedback = statusMessage();
-  const tabs = [['agenda', 'Agenda'], ['clients', 'Clientes'], ['budgets', 'Orçamentos'], ['procedures', 'Procedimentos'], ['team', 'Equipe e expediente'],
+  const tabs = [['agenda', 'Agenda'], ['sales', 'Comandas e caixa'], ['clients', 'Clientes'], ['budgets', 'Orçamentos'], ['stock', 'Estoque'],
+    ...(canEdit ? [['finance', 'Financeiro']] : []), ['procedures', 'Procedimentos'], ['team', 'Equipe e expediente'],
     ['structure', 'Salas e equipamentos'], ['settings', 'Configurações']];
   const navigation = element('nav', {class: 'form-actions clinic-tabs', 'aria-label': 'Seções do Clinic Manager'});
   const controls = new Map(tabs.map(([key, label]) => {
@@ -57,6 +59,13 @@ export async function renderClinicManager(target, {tenant, signal, canEdit}) {
     return result;
   }
 
+  view.openSale = (appointmentId) => {
+    view.saleForAppointment = appointmentId;
+    selected = 'sales';
+    feedback.textContent = '';
+    void draw().then(() => focusHeading(content));
+  };
+
   async function draw() {
     for (const [key, control] of controls) control.setAttribute('aria-current', key === selected ? 'page' : 'false');
     const redraw = () => void draw();
@@ -64,6 +73,9 @@ export async function renderClinicManager(target, {tenant, signal, canEdit}) {
     if (selected === 'agenda') body = agendaView(base, model, view, signal, save, redraw, load);
     else if (selected === 'clients') body = await clientsView(base, signal, save, model, canEdit);
     else if (selected === 'budgets') body = await budgetsView(base, model, signal);
+    else if (selected === 'sales') body = await salesView(base, model, view, signal);
+    else if (selected === 'stock') body = await stockView(base, model, canEdit, signal);
+    else if (selected === 'finance') body = await financeView(base, signal);
     else if (selected === 'procedures') body = proceduresView(model, canEdit, save);
     else if (selected === 'team') body = teamView(model, canEdit, save, canEdit ? await api(`${base}/members`, {signal}).catch(() => []) : []);
     else if (selected === 'structure') body = structureView(model, canEdit, save);
