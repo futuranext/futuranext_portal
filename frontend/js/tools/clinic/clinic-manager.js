@@ -5,6 +5,7 @@ import {button, element, focusHeading, notice, statusMessage, UserMessage} from 
 import {agendaView} from './agenda.js';
 import {proceduresView, settingsView, structureView, teamView} from './catalog.js';
 import {clientsView} from './clients.js';
+import {budgetsView, templatesPanel} from './records.js';
 import {shiftDate, today} from './common.js';
 
 export async function renderClinicManager(target, {tenant, signal, canEdit}) {
@@ -17,7 +18,7 @@ export async function renderClinicManager(target, {tenant, signal, canEdit}) {
   let selected = 'agenda';
   const content = element('div', {class: 'stack'});
   const feedback = statusMessage();
-  const tabs = [['agenda', 'Agenda'], ['clients', 'Clientes'], ['procedures', 'Procedimentos'], ['team', 'Equipe e expediente'],
+  const tabs = [['agenda', 'Agenda'], ['clients', 'Clientes'], ['budgets', 'Orçamentos'], ['procedures', 'Procedimentos'], ['team', 'Equipe e expediente'],
     ['structure', 'Salas e equipamentos'], ['settings', 'Configurações']];
   const navigation = element('nav', {class: 'form-actions clinic-tabs', 'aria-label': 'Seções do Clinic Manager'});
   const controls = new Map(tabs.map(([key, label]) => {
@@ -61,11 +62,12 @@ export async function renderClinicManager(target, {tenant, signal, canEdit}) {
     const redraw = () => void draw();
     let body;
     if (selected === 'agenda') body = agendaView(base, model, view, signal, save, redraw, load);
-    else if (selected === 'clients') body = await clientsView(base, signal, save);
+    else if (selected === 'clients') body = await clientsView(base, signal, save, model, canEdit);
+    else if (selected === 'budgets') body = await budgetsView(base, model, signal);
     else if (selected === 'procedures') body = proceduresView(model, canEdit, save);
-    else if (selected === 'team') body = teamView(model, canEdit, save);
+    else if (selected === 'team') body = teamView(model, canEdit, save, canEdit ? await api(`${base}/members`, {signal}).catch(() => []) : []);
     else if (selected === 'structure') body = structureView(model, canEdit, save);
-    else body = settingsView(model, canEdit, save);
+    else body = element('div', {class: 'stack'}, settingsView(model, canEdit, save), canEdit ? await templatesPanel(base, signal) : null);
     if (signal?.aborted) return;
     content.replaceChildren(body);
   }

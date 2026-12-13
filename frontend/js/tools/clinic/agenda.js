@@ -60,6 +60,8 @@ function entryCard(item, model, view, save) {
       element('strong', {}, `${hour(item.starts_at)}–${hour(item.ends_at)}`),
       badge(statusLabel[item.status] ?? item.status, tone[item.status]),
       item.fit_in ? badge('Encaixe', 'info') : null,
+      item.package_id ? badge('Pacote', 'info') : null,
+      item.anamnesis_pending ? badge('Anamnese pendente', 'warn') : null,
     ),
     element('p', {}, isBlock ? item.label : element('span', {}, element('strong', {}, item.client_name ?? 'Cliente'),
       ` · ${item.label} · ${money(item.price_cents)}`)),
@@ -127,18 +129,33 @@ function bookingPanel(base, model, view, signal, save) {
   const day = element('input', {type: 'date', name: 'day', value: view.day, required: true});
   const slots = element('div', {class: 'clinic-slots', role: 'group', 'aria-label': 'Horários livres'});
   const notes = element('input', {type: 'text', maxlength: 1000, placeholder: 'Observação para a equipe (opcional)', 'aria-label': 'Observação'});
+  const packageChoice = select([['', 'Sem pacote (valor do procedimento)']], {'aria-label': 'Pacote'});
+  const packageField = field('Usar sessão de pacote', packageChoice);
+  packageField.hidden = true;
+  let clientPackages = [];
+  function packageOptions() {
+    const usable = clientPackages.filter((item) => item.status === 'active' && item.sessions_left > 0 && item.procedure_id === procedure.value);
+    packageChoice.replaceChildren(...[['', 'Sem pacote (valor do procedimento)'],
+      ...usable.map((item) => [item.id, `${item.procedure} · ${item.sessions_left} sessão(ões) livre(s)`])].map(([value, name]) => element('option', {value}, name)));
+    packageField.hidden = !usable.length;
+    if (usable.length === 1) packageChoice.value = usable[0].id;
+  }
+  clientSelect.addEventListener('change', async () => {
+    clientPackages = clientSelect.value ? await api(`${base}/clients/${resource(clientSelect.value)}/packages`, {signal}).catch(() => []) : [];
+    packageOptions();
+  });
 
   function performers() {
     const able = new Set(model.links.filter((link) => link.procedure_id === procedure.value).map((link) => link.professional_id));
     professional.replaceChildren(...[['', 'Qualquer profissional'], ...options(activeOnly(model.professionals).filter((item) => able.has(item.id)))]
       .map(([value, name]) => element('option', {value}, name)));
   }
-  procedure.addEventListener('change', () => { performers(); slots.replaceChildren(); });
+  procedure.addEventListener('change', () => { performers(); packageOptions(); slots.replaceChildren(); });
 
   async function book(body, message) {
     if (!clientSelect.value) throw new UserMessage('Escolha o cliente.');
     await save('/appointments', {method: 'POST', body: {request_id: requestId(), client_id: clientSelect.value,
-      procedure_id: procedure.value, notes: notes.value.trim(), ...body}}, message,
+      procedure_id: procedure.value, notes: notes.value.trim(), package_id: packageChoice.value || null, ...body}}, message,
     {409: 'Esse horário acabou de ser ocupado ou está fora do expediente. Busque os horários de novo.'});
   }
 
@@ -181,7 +198,7 @@ function bookingPanel(base, model, view, signal, save) {
     element('summary', {}, 'Novo agendamento'),
     procedures.length ? element('div', {class: 'stack compact'},
       field('Cliente', clientBox), quick,
-      field('Procedimento', procedure), field('Profissional', professional), field('Dia', day), notes,
+      field('Procedimento', procedure), packageField, field('Profissional', professional), field('Dia', day), notes,
       element('div', {class: 'form-actions'}, search), slots,
       element('details', {class: 'clinic-disclosure'}, element('summary', {}, 'Encaixe fora do expediente'),
         element('div', {class: 'form-actions'}, fitWhen, fitButton)),

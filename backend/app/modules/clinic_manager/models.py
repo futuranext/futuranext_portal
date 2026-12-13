@@ -109,6 +109,8 @@ class ProfessionalInput(Strict):
     email: Email = None
     commission_bp: int = Field(0, ge=0, le=10000)
     active: bool = True
+    # Usuário do portal que é este profissional (acessa o prontuário).
+    user_id: UUID | None = None
     procedure_ids: list[UUID] = Field(default_factory=list, max_length=300)
 
 
@@ -193,6 +195,8 @@ class AppointmentCreate(Strict):
     unit_id: UUID | None = None
     fit_in: bool = False
     notes: LongText = ""
+    # Sessão de um pacote já vendido: o atendimento sai com valor zero.
+    package_id: UUID | None = None
 
 
 class AppointmentUpdate(Strict):

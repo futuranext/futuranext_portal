@@ -13,7 +13,8 @@ CATALOG = {
     "units": ("name", "address", "phone", "active"),
     "rooms": ("unit_id", "name", "active"),
     "equipment": ("unit_id", "name", "next_maintenance", "active"),
-    "professionals": ("name", "specialty", "council_registration", "phone", "email", "commission_bp", "active"),
+    "professionals": ("name", "specialty", "council_registration", "phone", "email", "commission_bp", "active",
+                      "user_id"),
     "procedures": ("name", "category", "description", "duration_minutes", "price_cents", "needs_room",
                    "equipment_id", "recommended_sessions", "session_interval_days", "requires_anamnesis",
                    "preparation", "aftercare", "online_booking", "active"),
@@ -23,7 +24,7 @@ CLIENT_FIELDS = ("full_name", "social_name", "phone", "email", "birth_date", "cp
 SETTINGS_FIELDS = ("minimum_notice_minutes", "booking_horizon_days", "cancellation_notice_minutes",
                    "slot_step_minutes")
 APPOINTMENT_FIELDS = ("id, kind, status, unit_id, professional_id, procedure_id, client_id, room_id, equipment_id, "
-                      "starts_at, ends_at, price_cents, label, notes, source, fit_in, cancel_reason, created_at")
+                      "starts_at, ends_at, price_cents, label, notes, source, fit_in, cancel_reason, package_id, created_at")
 DEFAULT_SETTINGS = {"minimum_notice_minutes": 60, "booking_horizon_days": 90,
                     "cancellation_notice_minutes": 1440, "slot_step_minutes": 15}
 LIST_LIMIT = 1000
@@ -195,9 +196,14 @@ class ClinicRepository:
     def appointments(self, start: datetime, end: datetime) -> list[Record]:
         fields = ", ".join(f"item.{name.strip()}" for name in APPOINTMENT_FIELDS.split(","))
         return self._all(f"""
-            SELECT {fields}, client.full_name AS client_name, client.phone AS client_phone
+            SELECT {fields}, client.full_name AS client_name, client.phone AS client_phone,
+                   coalesce(procedure.requires_anamnesis AND item.status IN ('scheduled', 'confirmed', 'checked_in')
+                            AND NOT clinic_manager.anamnesis_ok(item.tenant_id, item.client_id), false)
+                       AS anamnesis_pending
             FROM clinic_manager.appointments item
             LEFT JOIN clinic_manager.clients client ON client.tenant_id = item.tenant_id AND client.id = item.client_id
+            LEFT JOIN clinic_manager.procedures procedure
+              ON procedure.tenant_id = item.tenant_id AND procedure.id = item.procedure_id
             WHERE item.tenant_id = :tenant AND item.starts_at < :end AND item.ends_at > :start
             ORDER BY item.starts_at, item.id LIMIT 3000
         """, start=start, end=end)
@@ -235,10 +241,10 @@ class ClinicRepository:
         return self._one(f"""
             INSERT INTO clinic_manager.appointments (tenant_id, kind, status, unit_id, professional_id, procedure_id,
                 client_id, room_id, equipment_id, starts_at, ends_at, price_cents, label, notes, source, fit_in,
-                request_id, request_digest, created_by)
+                package_id, request_id, request_digest, created_by)
             VALUES (:tenant, :kind, :status, :unit_id, :professional_id, :procedure_id, :client_id, :room_id,
-                :equipment_id, :starts_at, :ends_at, :price_cents, :label, :notes, :source, :fit_in, :request_id,
-                :request_digest, :actor)
+                :equipment_id, :starts_at, :ends_at, :price_cents, :label, :notes, :source, :fit_in, :package_id,
+                :request_id, :request_digest, :actor)
             RETURNING {APPOINTMENT_FIELDS}
         """, actor=self.actor, **values)
 

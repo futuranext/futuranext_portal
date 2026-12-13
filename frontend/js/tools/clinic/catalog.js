@@ -72,7 +72,7 @@ export function proceduresView(model, canEdit, save) {
 
 // --- Equipe e expediente ------------------------------------------------------------------------
 
-function professionalForm(model, item, save) {
+function professionalForm(model, item, save, members = []) {
   const performs = new Set(model.links.filter((link) => link.professional_id === item?.id).map((link) => link.procedure_id));
   return actionForm([
     inputField('Nome', 'name', {required: true, minlength: 2, maxlength: 100, value: item?.name ?? ''}),
@@ -81,6 +81,8 @@ function professionalForm(model, item, save) {
     inputField('Telefone', 'phone', {type: 'tel', value: formatPhone(item?.phone)}),
     inputField('E-mail', 'email', {type: 'email', maxlength: 320, value: item?.email ?? ''}),
     inputField('Comissão (%)', 'commission', {inputmode: 'decimal', value: ((item?.commission_bp ?? 0) / 100).toString().replace('.', ',')}),
+    field('Usuário do portal', select([['', 'Sem usuário'], ...members.map((member) => [member.user_id, member.email])], {name: 'user_id'}, item?.user_id ?? ''),
+      'Ligue o profissional ao usuário dele para que acesse o prontuário dos clientes.'),
     field('Procedimentos que realiza', multiSelect('procedure_ids', activeOnly(model.procedures), performs),
       'Segure Ctrl (ou Cmd) para escolher mais de um.'),
     checkField('Ativo', 'active', item?.active ?? true),
@@ -92,7 +94,7 @@ function professionalForm(model, item, save) {
       body: {
         name: text(data, 'name'), specialty: text(data, 'specialty'), council_registration: text(data, 'council_registration'),
         phone: optional(data, 'phone'), email: optional(data, 'email'), commission_bp: commission,
-        procedure_ids: picked(form, 'procedure_ids'), active: flag(data, 'active'),
+        procedure_ids: picked(form, 'procedure_ids'), active: flag(data, 'active'), user_id: optional(data, 'user_id'),
       },
     }, item ? 'Profissional salvo.' : 'Profissional cadastrado.');
   });
@@ -116,13 +118,13 @@ function hoursForm(model, item, save) {
   }, 'Expediente salvo.', 'Este horário sobrepõe outro expediente ou deixaria atendimentos futuros fora do horário.'));
 }
 
-export function teamView(model, canEdit, save) {
+export function teamView(model, canEdit, save, members = []) {
   const people = editorSlot();
   const shifts = editorSlot();
   const team = model.professionals.map((item) => [
-    element('strong', {}, item.name), item.specialty || '—', item.council_registration || '—',
+    element('span', {}, element('strong', {}, item.name), item.user_id ? badge(' Acessa prontuário', 'info') : null), item.specialty || '—', item.council_registration || '—',
     formatPhone(item.phone) || '—', percent(item.commission_bp), state(item),
-    canEdit ? people.editButton(`Editar ${item.name}`, () => professionalForm(model, item, save)) : '',
+    canEdit ? people.editButton(`Editar ${item.name}`, () => professionalForm(model, item, save, members)) : '',
   ]);
   const names = byId(model.professionals);
   const hours = model.hours.map((item) => [
@@ -131,7 +133,7 @@ export function teamView(model, canEdit, save) {
   ]);
   return element('div', {class: 'stack'},
     panel('Profissionais',
-      canEdit ? disclosure('Cadastrar profissional', professionalForm(model, null, save)) : null,
+      canEdit ? disclosure('Cadastrar profissional', professionalForm(model, null, save, members)) : null,
       people.slot,
       table(['Nome', 'Especialidade', 'Registro', 'Telefone', 'Comissão', 'Situação', ''], team, 'Nenhum profissional cadastrado.')),
     panel('Expediente',

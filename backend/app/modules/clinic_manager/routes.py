@@ -9,6 +9,7 @@ from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Query
+from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 
 from ...dependencies import CurrentUser, Data, tenant_repository
@@ -100,11 +101,23 @@ def save_settings(tenant_id: UUID, body: Settings, database: Data, identity: Cur
 
 # --- Cadastros -----------------------------------------------------------------------------------
 
+def _member(repo: ClinicRepository, user_id: UUID | None) -> None:
+    if user_id is None:
+        return
+    found = repo.connection.execute(text("""
+        SELECT 1 FROM futuranext.organization_memberships
+        WHERE tenant_id = :tenant AND user_id = :user AND active
+    """), {"tenant": repo.tenant, "user": user_id}).first()
+    if found is None:
+        raise HTTPException(422, "O usuário escolhido não faz parte desta empresa.")
+
+
 def _catalog_routes(table: str, model: type, label: str) -> None:
     def create(tenant_id: UUID, body: model, database: Data, identity: CurrentUser) -> dict:  # type: ignore[valid-type]
         with clinic(database, identity, tenant_id, admin=True) as repo:
             values = body.model_dump()
             linked = values.pop("professional_ids", None) if table == "procedures" else values.pop("procedure_ids", None)
+            _member(repo, values.get("user_id"))
             item = repo.create(table, values)
             if linked is not None:
                 repo.set_links(**{("procedure_id" if table == "procedures" else "professional_id"): item["id"]},
@@ -115,6 +128,7 @@ def _catalog_routes(table: str, model: type, label: str) -> None:
         with clinic(database, identity, tenant_id, admin=True) as repo:
             values = body.model_dump()
             linked = values.pop("professional_ids", None) if table == "procedures" else values.pop("procedure_ids", None)
+            _member(repo, values.get("user_id"))
             item = require(repo.update(table, item_id, values), label)
             if linked is not None:
                 repo.set_links(**{("procedure_id" if table == "procedures" else "professional_id"): item_id},
@@ -275,12 +289,20 @@ def create_appointment(tenant_id: UUID, body: AppointmentCreate, database: Data,
         _check_time(repo, body.professional_id, start, end, fit_in=body.fit_in)
         room = _room_for(repo, procedure, body.room_id, body.unit_id, start, end)
         equipment = body.equipment_id or procedure["equipment_id"]
+        price = procedure["price_cents"]
+        if body.package_id:
+            from .records import package_for_booking  # evita import circular
+
+            package_for_booking(repo, body.package_id, body.client_id, body.procedure_id,
+                                start.astimezone(CLINIC_TZ).date())
+            price = 0
         return repo.insert_appointment({
             "kind": "appointment", "status": "scheduled", "unit_id": body.unit_id,
             "professional_id": body.professional_id, "procedure_id": body.procedure_id, "client_id": body.client_id,
             "room_id": room, "equipment_id": equipment, "starts_at": start, "ends_at": end,
-            "price_cents": procedure["price_cents"], "label": procedure["name"][:120], "notes": body.notes,
-            "source": "manual", "fit_in": body.fit_in, "request_id": body.request_id, "request_digest": digest,
+            "price_cents": price, "label": procedure["name"][:120], "notes": body.notes,
+            "source": "manual", "fit_in": body.fit_in, "package_id": body.package_id,
+            "request_id": body.request_id, "request_digest": digest,
         })
 
 
@@ -380,7 +402,7 @@ def create_block(tenant_id: UUID, body: BlockCreate, database: Data, identity: C
             "kind": "block", "status": "blocked", "unit_id": None, "professional_id": body.professional_id,
             "procedure_id": None, "client_id": None, "room_id": body.room_id, "equipment_id": body.equipment_id,
             "starts_at": aware(body.starts_at), "ends_at": aware(body.ends_at), "price_cents": None,
-            "label": body.label, "notes": "", "source": "manual", "fit_in": False,
+            "label": body.label, "notes": "", "source": "manual", "fit_in": False, "package_id": None,
             "request_id": body.request_id, "request_digest": digest,
         })
 

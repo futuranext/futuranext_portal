@@ -2,6 +2,7 @@
 import {api, resource} from '../../client.js';
 import {actionForm, button, checkField, definitionList, element, field, inputField, panel, select} from '../../ui.js';
 import {badge, dateLabel, formatPhone, hour, money, statusLabel, table} from './common.js';
+import {budgetsPanel, clinicalPanel, packagesPanel} from './records.js';
 
 const genders = [['', 'Não informado'], ['feminino', 'Feminino'], ['masculino', 'Masculino'], ['outro', 'Outro'], ['nao_informar', 'Prefere não informar']];
 const text = (data, name) => String(data.get(name) ?? '').trim();
@@ -49,7 +50,7 @@ function history(items) {
   ]), 'Nenhum atendimento ainda.');
 }
 
-export async function clientsView(base, signal, save) {
+export async function clientsView(base, signal, save, model, canEdit) {
   const results = element('div', {class: 'stack'});
   const detail = element('div', {class: 'stack'});
   const search = element('input', {type: 'search', placeholder: 'Nome, celular ou CPF', 'aria-label': 'Buscar cliente', maxlength: 80});
@@ -58,7 +59,24 @@ export async function clientsView(base, signal, save) {
   async function open(id) {
     const item = await api(`${base}/clients/${resource(id)}`, {signal});
     if (signal?.aborted) return;
-    detail.replaceChildren(panel(item.full_name,
+    const section = element('div', {class: 'stack'});
+    const sections = [['history', 'Cadastro e histórico'], ['clinical', 'Prontuário'], ['packages', 'Pacotes'], ['budgets', 'Orçamentos']];
+    const nav = element('nav', {class: 'form-actions clinic-tabs', 'aria-label': 'Ficha do cliente'});
+    const show = async (key) => {
+      for (const control of nav.children) control.setAttribute('aria-current', control.dataset.key === key ? 'page' : 'false');
+      const again = () => show(key);
+      if (key === 'history') section.replaceChildren(overview);
+      else if (key === 'clinical') section.replaceChildren(await clinicalPanel(base, item, canEdit, signal));
+      else if (key === 'packages') section.replaceChildren(await packagesPanel(base, item, model, signal, again));
+      else section.replaceChildren(await budgetsPanel(base, model, signal, again, item));
+    };
+    for (const [key, label] of sections) {
+      const control = button(label, true);
+      control.dataset.key = key;
+      control.addEventListener('click', () => void show(key));
+      nav.append(control);
+    }
+    const overview = element('div', {class: 'stack'},
       definitionList([
         ['Celular', formatPhone(item.phone) || '—'], ['E-mail', item.email || '—'],
         ['Nascimento', item.birth_date ? dateLabel(`${item.birth_date}T12:00:00Z`) : '—'],
@@ -67,10 +85,12 @@ export async function clientsView(base, signal, save) {
       element('h3', {}, 'Histórico'), history(item.history),
       element('details', {class: 'clinic-disclosure'}, element('summary', {}, 'Editar cadastro'),
         actionForm(clientFields(item), 'Salvar cliente', async (data) => {
-          await save(`/clients/${resource(item.id)}`, {method: 'PUT', body: clientBody(data)}, 'Cliente salvo.', 'Já existe um cliente com este CPF.');
+          await save(`/clients/${resource(item.id)}`, {method: 'PUT', body: clientBody(data)}, 'Cliente salvo.', 'Já existe um cliente com este CPF.', {stay: true});
           await list();
           await open(item.id);
-        }))));
+        })));
+    detail.replaceChildren(panel(item.full_name, nav, section));
+    await show('history');
     detail.querySelector('h2')?.focus?.();
   }
 
@@ -97,7 +117,7 @@ export async function clientsView(base, signal, save) {
     panel('Clientes', field('Buscar', search), results,
       element('details', {class: 'clinic-disclosure'}, element('summary', {}, 'Cadastrar cliente'),
         actionForm(clientFields(null), 'Cadastrar cliente', async (data, form) => {
-          const created = await save('/clients', {method: 'POST', body: clientBody(data)}, 'Cliente cadastrado.', 'Já existe um cliente com este CPF.');
+          const created = await save('/clients', {method: 'POST', body: clientBody(data)}, 'Cliente cadastrado.', 'Já existe um cliente com este CPF.', {stay: true});
           form.reset();
           await list();
           if (created) await open(created.id);

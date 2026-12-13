@@ -44,13 +44,14 @@ Funções comuns no mercado de gestão de clínicas de estética, organizadas pe
 - **Agenda:** horários livres por procedimento (expediente do profissional, agenda, sala livre e equipamento livre), agendamento com escolha automática de sala, encaixe fora do expediente, situações `agendado → confirmado → chegou → concluído`, falta e cancelamento com motivo, remarcação, bloqueios de profissional, sala ou equipamento, quadro do dia por profissional e total previsto. O banco impede sobreposição por profissional, sala e equipamento, e pedidos repetidos (mesmo `request_id`) não duplicam.
 - **Configurações:** antecedência mínima (para o atendimento automático), horizonte da agenda, prazo de cancelamento e intervalo entre horários.
 
-### Fase 2 — clínico e comercial
+### Fase 2 — clínico e comercial (implementada, `0025_clinic_records`)
 
-- **Anamnese:** modelos por empresa (perguntas sim/não, texto, escolha), ficha preenchida por cliente com versão e assinatura de ciência; alerta na agenda quando o procedimento exige anamnese e o cliente não tem ficha válida.
-- **Prontuário:** evolução por atendimento (texto do profissional, produtos e parâmetros usados), visível só para profissionais e administradores; nunca enviado à IA.
-- **Fotos antes/depois e documentos:** arquivos cifrados, vinculados ao cliente e ao atendimento; termos de consentimento.
-- **Pacotes e sessões:** venda de pacote (procedimento × quantidade, validade), saldo de sessões consumido ao concluir o atendimento, aviso de vencimento.
-- **Orçamentos:** itens, desconto, validade, situação (aberto, aprovado, recusado), conversão em pacote ou agendamentos.
+- **Acesso aos dados de saúde:** só o administrador da clínica e os profissionais ligados a um usuário do portal (campo "Usuário do portal" no cadastro do profissional) leem e gravam anamnese, evolução, fotos e documentos (`clinic_manager.can_clinical`). A recepção vê apenas o aviso "Anamnese pendente" na agenda (`clinic_manager.anamnesis_ok`), nunca o conteúdo. O banco aplica a regra mesmo que a API erre.
+- **Anamnese:** modelos por empresa (Configurações) com perguntas sim/não, texto ou escolha, obrigatórias ou não, e perguntas cujo "sim" gera alerta (gestante, alergia, marcapasso…). Alterar as perguntas cria nova versão; a ficha guarda a cópia das perguntas respondidas, os alertas, a confirmação do cliente e a validade (dias do modelo). Fichas não são alteradas nem apagadas.
+- **Prontuário:** evolução em texto por cliente (e opcionalmente por atendimento), com o profissional do usuário que escreveu; sem edição nem exclusão — correção é nova anotação.
+- **Fotos e documentos:** JPG, PNG, WEBP ou PDF até 5 MB, tipo conferido pelo conteúdo, cifrados com AES-GCM (chave `FN_FISCAL_MASTER_KEY`, associada à empresa e ao arquivo) e servidos com `Cache-Control: no-store`. Só o administrador remove (o conteúdo cifrado é apagado e o registro fica marcado).
+- **Pacotes:** venda de N sessões de um procedimento, com valor e validade opcional; o agendamento pode usar uma sessão do pacote (valor zero no atendimento). Sessões concluídas e faltas consomem; agendadas reservam; canceladas devolvem. O banco serializa as reservas da empresa, então não há venda de sessão além do saldo. Pacote com sessão agendada não pode ser cancelado.
+- **Orçamentos:** itens (procedimento × sessões × valor), desconto, validade e observações. Aprovar cria um pacote por item, com o desconto repartido proporcionalmente sem perder centavos; orçamento vencido não pode ser aprovado; decidido não muda.
 
 ### Fase 3 — financeiro e estoque
 
@@ -92,12 +93,13 @@ Nenhuma dessas variáveis recorre às chaves `FN_BOT_*` do Barber Manager.
 ## 5. Testes e preservação
 
 - `tests/test_clinic_manager_postgres.py`: renomeação sem tocar no Barber Manager, permissões de recepção e administrador, horários livres, agendamento, sobreposição, encaixe, fluxo de situação, remarcação, auditoria sem valores, concorrência e idempotência, salas e bloqueios, expediente protegido, validação e busca de clientes, isolamento entre empresas e entre produtos, e ausência de linhas da clínica nas tabelas `agenda_*`.
+- `tests/test_clinic_records_postgres.py`: prontuário invisível à recepção (API e banco), profissional ligado ao usuário, usuário de fora recusado, fichas com obrigatórias e alertas, evolução imutável, auditoria sem conteúdo, arquivos cifrados com checagem de tipo e remoção, saldo de pacotes, cancelamento protegido e aprovação de orçamento com desconto repartido.
 - `tests/test_clinic_availability.py`: cálculo de horários livres, sala, equipamento e alinhamento do passo.
 - A cada fase: suíte completa, lint e comparação das assinaturas (sha256) dos arquivos do Barber Manager e das migrações com o estado de referência (`cfaec24`).
 
 ## 6. Publicação e reversão
 
-Publicar só com autorização. A fase 1 exige backup, migração `0024_clinic_manager` e nova imagem da API. Reversão: `alembic downgrade 0023_barber_clients` remove o schema `clinic_manager` e devolve o nome antigo do produto; depois, voltar a imagem anterior da API.
+Publicar só com autorização. As fases 1 e 2 exigem backup, migrações `0024_clinic_manager` e `0025_clinic_records` e nova imagem da API. Reversão: `alembic downgrade 0023_barber_clients` remove o schema `clinic_manager` (inclusive fichas, evoluções e arquivos) e devolve o nome antigo do produto; depois, voltar a imagem anterior da API. Com dados reais de clientes, fazer a reversão só a partir do backup.
 
 ## 7. Sugestões futuras (não implementadas)
 

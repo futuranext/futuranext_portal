@@ -312,3 +312,11 @@ body.wide-tool .workspace-layout { grid-template-columns: 10rem minmax(0, 1fr); 
 .clinic-editor-top h3 { font-size: 1.05rem; }
 .clinic-table .button { min-height: 2rem; padding: .2rem .7rem; font-size: .82rem; }
 @media (max-width: 720px) { .clinic-tabs { flex-wrap: nowrap; overflow-x: auto; padding-bottom: .3rem; } .clinic-tabs .button { flex: none; } }
+.clinic-answers { margin: 0; padding-left: 1.1rem; }
+.clinic-notes { display: flex; flex-direction: column; gap: .6rem; margin: 0; padding: 0; list-style: none; }
+.clinic-notes li { padding: .6rem .8rem; border: 1px solid var(--border); border-radius: 10px; background: #fff; white-space: pre-wrap; }
+.clinic-line select { min-width: 14rem; }
+.clinic-line input { width: 7rem; }
+.clinic-question { align-items: center; }
+.clinic-question .q-label { flex: 1 1 16rem; }
+.clinic-question .q-options { flex: 1 1 12rem; }
