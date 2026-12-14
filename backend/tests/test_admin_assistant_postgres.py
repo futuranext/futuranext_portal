@@ -151,7 +151,8 @@ def test_barber_audio_image_proposals_and_confirmation(setup: Setup) -> None:
     # Áudio: transcrito com a chave do Barber e transformado em proposta de serviço.
     setup.ai.transcript = "Cadastra o serviço corte degradê, quarenta minutos, quarenta e cinco reais"
     setup.ai.script = [call("propor_servico", nome="Corte degradê", duracao_minutos=40, preco_reais=45), say("Pronto.")]
-    audio = {"mime": "audio/webm;codecs=opus", "data": base64.b64encode(b"\x1a\x45\xdf\xa3fake").decode()}
+    # Áudio de ~40 s (300 KB): acima do limite geral de 64 KB do corpo, aceito nesta rota.
+    audio = {"mime": "audio/webm;codecs=opus", "data": base64.b64encode(b"\x1a\x45\xdf\xa3" + b"0" * 300_000).decode()}
     answer = setup.ask("barbearia", audio=audio).json()
     assert answer["transcript"].startswith("Cadastra o serviço")
     assert b'gpt-4o-mini-transcribe' in setup.ai.transcriptions[-1].content
@@ -261,3 +262,15 @@ def test_clinic_uses_its_key_records_usage_and_guards_health_data(setup: Setup) 
     huge = {"mime": "image/png", "data": base64.b64encode(b"0" * (5 * 1024 * 1024 + 1)).decode()}
     setup.ai.script = []
     assert setup.ask("clinica", "veja", image=huge).status_code == 413
+
+
+def test_large_bodies_only_on_upload_routes(setup: Setup) -> None:
+    big = "A" * 200_000
+    other = setup.client.post(f"/api/v1/tenants/{setup.tenant}/assistant/barbearia/confirm",
+                              headers=setup.who(setup.admin),
+                              json={"proposal_id": str(uuid4()), "action": "service", "data": {"name": big}})
+    assert other.status_code == 413
+    files = setup.client.post(f"/api/v1/tenants/{setup.tenant}/clinic/clients/{uuid4()}/files",
+                              headers=setup.who(setup.admin),
+                              json={"kind": "document", "title": "Termo", "content_type": "application/pdf", "data": big})
+    assert files.status_code != 413

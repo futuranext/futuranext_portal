@@ -1,5 +1,6 @@
 import json
 import logging
+import re
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -76,6 +77,11 @@ LANDING_FILES = {
 }
 
 
+UUID_PATTERN = "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
+ASSISTANT_UPLOAD = re.compile(rf"/api/v1/tenants/{UUID_PATTERN}/assistant/(barbearia|clinica)/interpret")
+CLINIC_FILE_UPLOAD = re.compile(rf"/api/v1/tenants/{UUID_PATTERN}/clinic/clients/{UUID_PATTERN}/files")
+
+
 class RequestSizeLimit:
     def __init__(self, app: ASGIApp, limit: int = 64 * 1024) -> None:
         self.app = app
@@ -106,6 +112,12 @@ class RequestSizeLimit:
             and path.endswith("/tools/cotacao-seguros/delivery/template")
         ):
             limit = 10 * 1024 * 1024
+        elif scope["method"] == "POST" and ASSISTANT_UPLOAD.fullmatch(path):
+            # Áudio (até 8 MB) ou imagem (até 5 MB) em base64 para o assistente de cadastros.
+            limit = 12 * 1024 * 1024
+        elif scope["method"] == "POST" and CLINIC_FILE_UPLOAD.fullmatch(path):
+            # Foto ou documento do prontuário (até 5 MB) em base64.
+            limit = 8 * 1024 * 1024
         total = 0
 
         async def receive_limited():
