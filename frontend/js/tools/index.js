@@ -10,7 +10,10 @@ const modules = {
 };
 
 export async function openTool(target, tool, context) {
-  const content = element('div', {class: 'stack'});
+  // O chat de ajuda usa estes atributos para oferecer "Cadastrar ou agendar" ao administrador.
+  const assistant = ['barbearia', 'clinica'].includes(tool.slug) && context.tenant?.id
+    ? {'data-assistant-tool': tool.slug, 'data-assistant-tenant': context.tenant.id} : {};
+  const content = element('div', {class: 'stack', ...assistant});
   target.replaceChildren(link('/portal/produtos', 'Voltar às ferramentas'), content);
 
   if (Object.hasOwn(modules, tool.slug)) {

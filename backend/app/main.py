@@ -18,6 +18,7 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 from .auth import SupabaseAuth
 from .database import Database
 from .first_access_email import ZohoFirstAccessMailer
+from .modules.admin_assistant import router as admin_assistant_router
 from .modules.agenda import router as agenda_router
 from .modules.asaas import AsaasClient, AsaasConfig
 from .modules.barber_bot.routes import router as barber_attendance_router
@@ -276,6 +277,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(clinic_whatsapp_router)
     app.include_router(clinic_assistant_router)
     app.include_router(clinic_ai_admin_router)
+    app.include_router(admin_assistant_router)
     app.include_router(clinic_webhook_router)
     app.include_router(integrations_webhook_router)
     app.include_router(site_chat_router)

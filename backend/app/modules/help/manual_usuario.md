@@ -301,3 +301,11 @@ A ferramenta de agenda para clínicas funciona como a agenda do Barber Manager (
 ## 10. Suporte
 - E-mail: suporte@futuranext.com.br.
 - Casos que só o suporte resolve: perda do autenticador, inclusão ou remoção de usuários, liberação de ferramentas sem preço, ativação do assistente do WhatsApp, problemas de cobrança.
+
+## Cadastrar ou agendar pelo chat (administradores do Barber Manager e do Clinic Manager)
+- Dentro do Barber Manager ou do Clinic Manager, o administrador da empresa vê no chat de ajuda a opção "Cadastrar ou agendar" (ao lado de "Tirar dúvida").
+- Escreva o pedido, toque no microfone para gravar um áudio (toque de novo para parar e enviar, até 2 minutos) ou use o botão de imagem para enviar uma foto (tabela de preços, cartão, ficha de cadastro) ou um arquivo de áudio.
+- O chat prepara um formulário para cada item: profissional, serviço ou procedimento, produto, cliente (Clinic Manager), agendamento ou cancelamento. Confira, corrija se precisar e clique em "Confirmar". Nada é gravado antes disso; "Descartar" ignora o item.
+- As regras são as mesmas das telas: horário dentro do expediente, sem conflito na agenda, prazos e permissões. Se algo não puder ser gravado, o motivo aparece no próprio formulário.
+- No Barber Manager o cliente é cadastrado junto com o agendamento (nome e celular).
+- No Clinic Manager, não envie fotos de anamnese, prontuário ou do corpo do cliente: o chat não processa dados de saúde.

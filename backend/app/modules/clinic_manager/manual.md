@@ -50,3 +50,7 @@ O Clinic Manager é a ferramenta da clínica no portal da FuturaNext. As abas fi
 - Equipe e expediente: profissionais (especialidade, registro no conselho, comissão, usuário do portal) e horários por dia da semana.
 - Salas e equipamentos: unidades, salas e equipamentos com próxima manutenção.
 - Configurações: antecedência mínima, horizonte da agenda, prazo de cancelamento, intervalo entre horários, modelos de anamnese e e-mails enviados.
+
+## Cadastrar ou agendar pelo chat (administrador)
+- No chat de ajuda, o administrador escolhe "Cadastrar ou agendar" e escreve, grava um áudio ou envia uma foto. O chat prepara formulários (profissional, procedimento, produto, cliente, agendamento ou cancelamento) e só grava ao clicar em "Confirmar".
+- Não envie fotos de anamnese, prontuário ou do corpo do cliente.
