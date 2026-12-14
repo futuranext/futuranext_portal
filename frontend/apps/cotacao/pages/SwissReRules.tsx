@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react'
 import Layout from '../components/Layout'
 import { Plus, RefreshCcw, Save, Trash2 } from 'lucide-react'
 import { portalFetch } from '../lib/api'
+import CampaignsTab from './Campaigns'
 
 type Rules = Record<string, any>
 type Tab =
@@ -14,6 +15,7 @@ type Tab =
   | 'utilizacoes'
   | 'racas'
   | 'asininos_muares'
+  | 'campanhas'
 
 export default function SwissReRules() {
   const [rules, setRules] = useState<Rules | null>(null)
@@ -360,6 +362,10 @@ export default function SwissReRules() {
 
   function renderTabContent() {
     if (!rules) return null
+
+    if (tab === 'campanhas') {
+      return <CampaignsTab rules={rules} editing={editing} setRules={setRules} />
+    }
 
     if (tab === 'geral') {
       return (
@@ -783,6 +789,7 @@ export default function SwissReRules() {
             <TabButton active={tab === 'utilizacoes'} onClick={() => setTab('utilizacoes')}>Utilizações</TabButton>
             <TabButton active={tab === 'racas'} onClick={() => setTab('racas')}>Raças</TabButton>
             <TabButton active={tab === 'asininos_muares'} onClick={() => setTab('asininos_muares')}>Asininos/Muares</TabButton>
+            <TabButton active={tab === 'campanhas'} onClick={() => setTab('campanhas')}>Campanhas</TabButton>
           </div>
 
           <div className="flex gap-2">

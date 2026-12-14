@@ -14,6 +14,8 @@ from openai import OpenAI
 
 from datetime import datetime, timedelta, date
 
+from app.bot.campaigns import avaliar_campanha
+
 from app.bot.pdf_storage import salvar_pdf
 from app.bot.dados_estados import DADOS_ESTADOS
 
@@ -1346,6 +1348,30 @@ class SwissReAutomation:
 
             logger.info(f"Valor informado pelo usuário: {valor_animal}")
             logger.info(f"Utilização código: {codigo_utilizacao}")
+
+            # Campanha de desconto cadastrada no portal (período, produto, aptidão, UF e LMI).
+            desconto_agravo = SwissReAutomation.to_float(
+                general_rules.get("discountAndAggrave", 0), "general.discountAndAggrave"
+            )
+            campanha = avaliar_campanha(
+                rules, product_id=product_id, codigo_utilizacao=codigo_utilizacao, uf=uf, valor_lmi=valor_animal,
+                desconto_base=desconto_agravo
+            )
+            if campanha and campanha["acao"] == "subscricao":
+                logger.info(campanha["mensagem"])
+                return {
+                    "success": False,
+                    "requires_agent": True,
+                    "message": campanha["mensagem"],
+                    "business_rule": "campanha_lmi_subscricao"
+                }
+            if campanha:
+                cod_afinidade = campanha["codAfinidade"]
+                desconto_agravo = campanha["desconto"]
+                logger.info(
+                    f"Campanha aplicada: {campanha['campanha'].get('nome')} | "
+                    f"afinidade {cod_afinidade} | desconto/agravo {desconto_agravo}"
+                )
             logger.info(f"Coverages montadas pelo banco para productId {product_id}: {coverages}")
 
             now = datetime.now()
@@ -1418,10 +1444,7 @@ class SwissReAutomation:
                 "items": [
                     {
                         "ItemActionType": "New",
-                        "DiscountAndAggrave": SwissReAutomation.to_float(
-                            general_rules.get("discountAndAggrave", 0),
-                            "general.discountAndAggrave"
-                        ),
+                        "DiscountAndAggrave": desconto_agravo,
                         "dynamicFields": [
                             {
                                 "id": "end_nomris",
