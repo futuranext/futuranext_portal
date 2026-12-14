@@ -1,7 +1,7 @@
 """Campanhas de desconto da SwissRe, cadastradas no portal (swissre_rules.campanhas).
 
 Dentro do período da campanha, uma cotação que atende produto, aptidão (código de utilização),
-UF e LMI sai com o código de afinidade da campanha, e o desconto da campanha soma ao
+UF e LMI sai com o código de afinidade da campanha (em branco: o padrão da aba Geral), e o desconto da campanha soma ao
 Desconto/Agravo da aba Geral (contrato da corretora), limitado ao desconto máximo total.
 Acima do LMI automático e até o LMI de subscrição, a cotação vai para um atendente, que envia
 o caso à subscrição da SwissRe.
@@ -62,7 +62,7 @@ def avaliar_campanha(
 ) -> dict | None:
     """Devolve a decisão da campanha para esta cotação, ou None se nenhuma se aplica.
 
-    {"acao": "desconto", "campanha": {...}, "codAfinidade": "...", "desconto": 10.0}
+    {"acao": "desconto", "campanha": {...}, "codAfinidade": "..." ou "", "desconto": 10.0}
     {"acao": "subscricao", "campanha": {...}, "mensagem": "..."}
     """
     hoje = hoje or hoje_brasilia()
@@ -81,7 +81,7 @@ def avaliar_campanha(
         subscricao = _numero(campanha.get("lmiSubscricao"))
         desconto = _numero(campanha.get("desconto"))
         afinidade = str(campanha.get("codAfinidade") or "").strip()
-        if desconto is None or not afinidade:
+        if desconto is None:
             continue  # campanha incompleta: não arrisca mandar valores errados
         if limite is None or valor_lmi <= limite:
             total = desconto_base + desconto

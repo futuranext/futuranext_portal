@@ -1366,7 +1366,7 @@ class SwissReAutomation:
                     "business_rule": "campanha_lmi_subscricao"
                 }
             if campanha:
-                cod_afinidade = campanha["codAfinidade"]
+                cod_afinidade = campanha["codAfinidade"] or cod_afinidade
                 desconto_agravo = campanha["desconto"]
                 logger.info(
                     f"Campanha aplicada: {campanha['campanha'].get('nome')} | "

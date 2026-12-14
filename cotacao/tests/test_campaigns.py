@@ -45,10 +45,16 @@ def test_lmi_limits_and_subscription():
 
 
 def test_incomplete_campaign_is_ignored():
-    for field in ("desconto", "codAfinidade"):
-        rules = {"campanhas": [{**CAMPANHA, field: ""}]}
-        assert avaliar_campanha(rules, product_id="64014", codigo_utilizacao="52", uf="SP", valor_lmi=1,
-                                hoje=date(2026, 12, 14)) is None
+    rules = {"campanhas": [{**CAMPANHA, "desconto": ""}]}
+    assert avaliar_campanha(rules, product_id="64014", codigo_utilizacao="52", uf="SP", valor_lmi=1,
+                            hoje=date(2026, 12, 14)) is None
+
+
+def test_blank_affinity_keeps_the_default_code():
+    rules = {"campanhas": [{**CAMPANHA, "codAfinidade": ""}]}
+    result = avaliar_campanha(rules, product_id="64014", codigo_utilizacao="52", uf="SP", valor_lmi=1,
+                              hoje=date(2026, 12, 14))
+    assert result["acao"] == "desconto" and result["codAfinidade"] == ""
 
 
 def test_campaign_discount_adds_to_broker_contract_up_to_the_cap():

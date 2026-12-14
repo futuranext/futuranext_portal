@@ -55,7 +55,6 @@ export function campaignProblems(c: Campaign): string[] {
   if (!c.dataInicio || !c.dataFim) problems.push('informe a data de início e a data fim')
   else if (c.dataFim < c.dataInicio) problems.push('a data fim é anterior à data de início')
   if (c.desconto === '' || Number(c.desconto) <= 0) problems.push('informe o desconto da campanha')
-  if (!String(c.codAfinidade || '').trim()) problems.push('informe o código de afinidade da campanha')
   if (!c.utilizacoes?.length) problems.push('selecione ao menos uma aptidão')
   if (!c.ufs?.length) problems.push('selecione ao menos uma UF')
   if (c.lmiMaximo !== '' && c.lmiSubscricao !== '' && Number(c.lmiSubscricao) < Number(c.lmiMaximo)) {
@@ -134,7 +133,7 @@ export default function CampaignsTab({ rules, editing, setRules }: Props) {
         <div>
           <h2 className="text-lg font-semibold text-slate-900">Campanhas de desconto</h2>
           <p className="text-sm text-slate-500 mt-1 max-w-3xl">
-            Durante o período da campanha, o bot usa o código de afinidade da campanha e soma o desconto da campanha
+            Durante o período da campanha, o bot usa o código de afinidade da campanha (ou o padrão da aba Geral) e soma o desconto da campanha
             ao Desconto/Agravo da aba Geral (contrato da corretora), até o desconto máximo total. Vale só para cotações
             que atendem o produto, a aptidão, a UF e o LMI cadastrados. Fora do período, nada muda.
           </p>
@@ -195,7 +194,7 @@ export default function CampaignsTab({ rules, editing, setRules }: Props) {
               <Field label="Desconto máximo total (%)" hint="Campanha + contrato da corretora" editing={editing} display={c.descontoMaximo === '' ? 'Sem limite' : `${c.descontoMaximo}%`}>
                 <input type="number" min="0" max="100" step="0.01" value={c.descontoMaximo} onChange={(e) => update(c.id, 'descontoMaximo', number(e.target.value))} className={inputClass} />
               </Field>
-              <Field label="Código de afinidade da campanha" hint="Opção de desconto da campanha no campo Afinidade" editing={editing} display={c.codAfinidade || '—'}>
+              <Field label="Código de afinidade da campanha" hint="Em branco: usa o código padrão da aba Geral" editing={editing} display={c.codAfinidade || 'Padrão da aba Geral'}>
                 <input value={c.codAfinidade} onChange={(e) => update(c.id, 'codAfinidade', e.target.value.trim())} className={inputClass} />
               </Field>
               <Field label="LMI até (na ponta)" hint="Acima disso, não aplica automaticamente" editing={editing} display={brl(c.lmiMaximo)}>
