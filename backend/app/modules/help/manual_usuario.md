@@ -284,12 +284,13 @@ A ferramenta de agenda para clínicas funciona como a agenda do Barber Manager (
 - **Regras SwissRe**: produtos e coberturas, limites, franquias, idades, sexo, utilizações, raças e asininos/muares, além de comissão do corretor e desconto/agravo. Clique em "Salvar alterações".
 - **Envio da cotação**: escolha enviar o PDF da SwissRe e/ou a cotação no modelo da corretora (ao menos um). Configure "IOF da Opção 1 (%)" e "Número de parcelas" (1 a 24). O modelo da corretora é um arquivo Word (.docx, até 10 MB) enviado em "Enviar template"; se a cotação no modelo não puder ser gerada, o PDF da SwissRe é enviado.
 
-## 8. NFS-e (emissor em lote e consulta)
-- A transmissão e a consulta dependem de homologação junto ao Emissor Nacional / ADN e da autorização do prestador.
-- **Dados do prestador** (administrador): ambiente, CNPJ, inscrição municipal, código IBGE do município, códigos de tributação, código NBS, série da DPS e descrição padrão do serviço. Clique em "Salvar dados do prestador".
-- **CNPJs para consulta**: até 100, sem repetir.
-- **Certificado A1** (administrador, com verificação em duas etapas na sessão): envie o arquivo .pfx ou .p12 (até 128 KiB) com a senha do certificado. A tela mostra se está vigente, se vence em breve (30 dias ou menos) ou se venceu.
-- **Planilha de emissão**: baixe o modelo genérico ou o modelo compatível com o robô CCP.
+## 8. NFS-e (Emissor Nacional e consulta)
+O **Emissor Nacional de NFS-e** tem quatro abas:
+- **Certificado digital** (administrador, com verificação em duas etapas na sessão): envie o e-CNPJ A1 (.pfx ou .p12, até 128 KiB) e a senha e clique em "Validar e salvar". A tabela mostra titular, CNPJ, validade, situação (válido, vence em breve com 30 dias ou menos, vencido) e data de envio. Um novo arquivo substitui o anterior.
+- **Parâmetros de emissão** (administrador): ambiente (produção restrita para testes ou produção), dados do prestador (CNPJ igual ao do certificado, inscrição municipal, código IBGE do município, Simples Nacional, regime especial), serviço (código de tributação nacional e municipal, NBS, descrição padrão com {mes_extenso}, {ano}, {nome_aluno}, {aluno}, {vencimento}, {tomador} e {valor}, competência pela data da emissão ou do vencimento, endereço do tomador pelo CEP), tributos (ISS, PIS/COFINS, tributos aproximados, grupo IBS/CBS) e numeração (série da DPS e próximo número, que só pode aumentar). Confirme os códigos com a contabilidade.
+- **Emitir notas** (administrador): baixe o modelo CCP (Aluno, Responsável, CPF, valor...) ou o genérico, preencha uma linha por nota e clique em "Enviar e conferir". A prévia mostra as linhas pendentes, as com dados inválidos e as já emitidas antes (não são reenviadas). Clique em "Emitir" e confirme; o progresso aparece na tela e dá para parar após a nota atual. No fim, clique em "Baixar planilha com o resultado": a planilha volta com NF, Status, chave de acesso, data da emissão e número da DPS. Se o Emissor Nacional não responder, a nota fica como "Verificar" e, ao clicar em "Retomar", o sistema consulta a DPS antes de qualquer reenvio. No modelo CCP, linhas com Status preenchido são ignoradas; para reenviar uma linha com erro, corrija os dados, apague o Status e envie a planilha de novo.
+- **Histórico**: pesquise notas por nome, CPF/CNPJ, número da nota ou referência, período e situação; baixe o XML de cada nota e exporte a lista para Excel. Em "Planilhas enviadas", abra qualquer lote para ver as notas e baixar a planilha de resultado.
+- **Consulta de NFS-e**: até 100 CNPJs, sem repetir, e o certificado A1 da consulta. A consulta depende da homologação do acesso ao ADN.
 
 ## 9. Área de administração (somente equipe FuturaNext)
 - Acesso pelo atalho "Administração". O perfil Suporte FuturaNext só consulta Visão geral, Empresas e Usuários.

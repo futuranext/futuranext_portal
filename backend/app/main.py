@@ -36,6 +36,7 @@ from .modules.cotacao import CotacaoService
 from .modules.cotacao import router as cotacao_router
 from .modules.fiscal import router as fiscal_router
 from .modules.integrations import webhook_router as integrations_webhook_router
+from .modules.nfse.routes import router as nfse_router
 from .modules.portal_help import router as portal_help_router
 from .modules.signup import router as signup_router
 from .modules.site_chat import router as site_chat_router
@@ -80,6 +81,7 @@ LANDING_FILES = {
 UUID_PATTERN = "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
 ASSISTANT_UPLOAD = re.compile(rf"/api/v1/tenants/{UUID_PATTERN}/assistant/(barbearia|clinica)/interpret")
 CLINIC_FILE_UPLOAD = re.compile(rf"/api/v1/tenants/{UUID_PATTERN}/clinic/clients/{UUID_PATTERN}/files")
+NFSE_BATCH_UPLOAD = re.compile(rf"/api/v1/tenants/{UUID_PATTERN}/tools/nfse/fiscal/batches")
 
 
 class RequestSizeLimit:
@@ -115,6 +117,9 @@ class RequestSizeLimit:
         elif scope["method"] == "POST" and ASSISTANT_UPLOAD.fullmatch(path):
             # Áudio (até 8 MB) ou imagem (até 5 MB) em base64 para o assistente de cadastros.
             limit = 12 * 1024 * 1024
+        elif scope["method"] == "POST" and NFSE_BATCH_UPLOAD.fullmatch(path):
+            # Planilha de emissão (até 5 MB) em base64.
+            limit = 7 * 1024 * 1024 + 4096
         elif scope["method"] == "POST" and CLINIC_FILE_UPLOAD.fullmatch(path):
             # Foto ou documento do prontuário (até 5 MB) em base64.
             limit = 8 * 1024 * 1024
@@ -275,6 +280,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(router)
     app.include_router(catalog_router)
     app.include_router(fiscal_router)
+    app.include_router(nfse_router)
     app.include_router(agenda_router)
     app.include_router(tool_flow_router)
     app.include_router(billing_router)

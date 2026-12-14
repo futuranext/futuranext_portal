@@ -20,16 +20,16 @@
 	request_body @cotacao_template {
 		max_size 11MB
 	}
-	# Áudio ou imagem do assistente de cadastros e arquivos do prontuário da clínica (até 13 MB;
+	# Áudio ou imagem do assistente de cadastros, arquivos do prontuário e planilhas do Emissor Nacional (até 13 MB;
 	# a API confere o limite de cada rota).
 	@large_upload {
 		method POST
-		path_regexp ^/api/v1/tenants/[0-9a-fA-F-]{36}/(assistant/(barbearia|clinica)/interpret|clinic/clients/[0-9a-fA-F-]{36}/files)$
+		path_regexp ^/api/v1/tenants/[0-9a-fA-F-]{36}/(assistant/(barbearia|clinica)/interpret|clinic/clients/[0-9a-fA-F-]{36}/files|tools/nfse/fiscal/batches)$
 	}
 	request_body @large_upload {
 		max_size 13MB
 	}
-	@small_body not path_regexp ^/api/v1/tenants/[0-9a-fA-F-]{36}/(tools/cotacao-seguros/delivery/template|assistant/(barbearia|clinica)/interpret|clinic/clients/[0-9a-fA-F-]{36}/files)$
+	@small_body not path_regexp ^/api/v1/tenants/[0-9a-fA-F-]{36}/(tools/cotacao-seguros/delivery/template|assistant/(barbearia|clinica)/interpret|clinic/clients/[0-9a-fA-F-]{36}/files|tools/nfse/fiscal/batches)$
 	request_body @small_body {
 		max_size 1MB
 	}

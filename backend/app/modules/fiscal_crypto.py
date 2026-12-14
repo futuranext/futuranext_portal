@@ -1,5 +1,6 @@
 import base64
 import binascii
+import re
 import secrets
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -9,10 +10,12 @@ from cryptography import x509
 from cryptography.exceptions import UnsupportedAlgorithm
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat, pkcs12
+from cryptography.x509.oid import NameOID
 
 MAX_CERTIFICATE_BYTES = 128 * 1024
 MAX_CERTIFICATE_BASE64 = ((MAX_CERTIFICATE_BYTES + 2) // 3) * 4
 MAX_PASSWORD_BYTES = 1024
+OID_CNPJ_ICP_BRASIL = "2.16.76.1.3.3"
 ENVELOPE_VERSION = b"\x01"
 
 
@@ -25,6 +28,41 @@ class SealedCertificate:
     not_before: datetime
     not_after: datetime
     sealed_payload: bytes = field(repr=False)
+    holder: str | None = None
+    holder_cnpj: str | None = None
+
+
+@dataclass(frozen=True)
+class OpenCertificate:
+    """Certificado A1 aberto só na memória do processo, durante uma emissão."""
+
+    pfx: bytes = field(repr=False)
+    password: bytes = field(repr=False)
+    holder: str | None
+    holder_cnpj: str | None
+    not_after: datetime
+
+
+def certificate_holder(certificate: x509.Certificate) -> tuple[str | None, str | None]:
+    """Nome do titular (CN sem o sufixo :CNPJ) e CNPJ do e-CNPJ ICP-Brasil, quando presentes."""
+    cnpj = None
+    try:
+        san = certificate.extensions.get_extension_for_class(x509.SubjectAlternativeName).value
+        for other in san.get_values_for_type(x509.OtherName):
+            if other.type_id.dotted_string == OID_CNPJ_ICP_BRASIL:
+                found = re.findall(r"\d{14}", other.value.decode("latin-1"))
+                if found:
+                    cnpj = found[0]
+                    break
+    except (x509.ExtensionNotFound, ValueError, x509.DuplicateExtension):
+        pass
+    names = certificate.subject.get_attributes_for_oid(NameOID.COMMON_NAME)
+    common = str(names[0].value).strip() if names else ""
+    suffix = re.search(r":(\d{14})\s*$", common)
+    if suffix:
+        cnpj = cnpj or suffix.group(1)
+        common = common[: suffix.start()].strip()
+    return (common[:300] or None), cnpj
 
 
 def master_key(value: str | None) -> bytes | None:
@@ -100,8 +138,33 @@ def seal_certificate(
     nonce = secrets.token_bytes(12)
     plaintext = len(password_bytes).to_bytes(2, "big") + password_bytes + payload
     ciphertext = AESGCM(key).encrypt(nonce, plaintext, certificate_aad(tenant_id, tool_slug))
+    holder, holder_cnpj = certificate_holder(certificate)
     return SealedCertificate(
         certificate.not_valid_before_utc,
         certificate.not_valid_after_utc,
         ENVELOPE_VERSION + nonce + ciphertext,
+        holder,
+        holder_cnpj,
     )
+
+
+def open_certificate(sealed: bytes, key: bytes, tenant_id: UUID, tool_slug: str) -> OpenCertificate:
+    """Decifra o envelope gravado por seal_certificate. Falha se a chave, a empresa ou a ferramenta mudarem."""
+    if not sealed or sealed[:1] != ENVELOPE_VERSION or len(sealed) < 30:
+        raise CertificateInputError("O certificado guardado está em formato desconhecido.")
+    try:
+        plaintext = AESGCM(key).decrypt(sealed[1:13], sealed[13:], certificate_aad(tenant_id, tool_slug))
+    except Exception as exc:  # InvalidTag: chave do ambiente trocada ou dado adulterado
+        raise CertificateInputError(
+            "Não foi possível abrir o certificado guardado. Envie o arquivo A1 novamente."
+        ) from exc
+    size = int.from_bytes(plaintext[:2], "big")
+    password, pfx = plaintext[2 : 2 + size], plaintext[2 + size :]
+    try:
+        _, certificate, _ = pkcs12.load_key_and_certificates(pfx, password or None)
+    except (ValueError, UnsupportedAlgorithm) as exc:
+        raise CertificateInputError("O certificado guardado não pôde ser lido.") from exc
+    if certificate is None:
+        raise CertificateInputError("O certificado guardado não pôde ser lido.")
+    holder, holder_cnpj = certificate_holder(certificate)
+    return OpenCertificate(pfx, password, holder, holder_cnpj, certificate.not_valid_after_utc)

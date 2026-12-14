@@ -23,13 +23,31 @@ function formatCnpj(cnpj) {
   return cnpj.replace(/^(.{2})(.{3})(.{3})(.{4})(.{2})$/, '$1.$2.$3/$4-$5');
 }
 
-function certificateDetails(current) {
-  const fields = [['Situação', certificateLabels[current.status]]];
-  if (current.not_after) {
-    fields.push(['Válido até', dateTime(current.not_after)]);
-    if (current.days_remaining > 0) fields.push(['Dias restantes', current.days_remaining]);
+function certificateBadge(current) {
+  const tone = {vigente: 'ok', a_vencer: 'warn', vencido: 'bad', a_vigorar: 'info', ausente: 'off'}[current.status];
+  let label = certificateLabels[current.status];
+  if (current.status === 'vigente' || current.status === 'a_vencer') label = `Válido (${current.days_remaining} dias)`;
+  return element('span', {class: 'nfse-badge ' + tone}, label);
+}
+
+function certificateTable(current, removeButton) {
+  if (current.status === 'ausente') {
+    return element('p', {class: 'muted nfse-empty'}, 'Nenhum certificado cadastrado. Envie o arquivo A1 ao lado.');
   }
-  return definitionList(fields);
+  const date = (value) => value ? new Date(value).toLocaleDateString('pt-BR') : '—';
+  const holder = element('td', {},
+    element('strong', {}, current.holder || 'Titular não identificado'),
+    current.holder ? null : element('small', {class: 'muted nfse-block'}, 'Reenvie o arquivo para exibir o titular.'));
+  return element('div', {class: 'nfse-table-wrap'}, element('table', {class: 'nfse-table'},
+    element('thead', {}, element('tr', {}, ...['Titular', 'CNPJ', 'Validade', 'Situação', 'Enviado em', '']
+      .map((text) => element('th', {scope: 'col'}, text)))),
+    element('tbody', {}, element('tr', {},
+      holder,
+      element('td', {class: 'nfse-mono'}, current.holder_cnpj ? formatCnpj(current.holder_cnpj) : '—'),
+      element('td', {}, date(current.not_after)),
+      element('td', {}, certificateBadge(current)),
+      element('td', {}, current.updated_at ? dateTime(current.updated_at) : '—'),
+      element('td', {}, removeButton ?? '')))));
 }
 
 async function fileBase64(file) {
@@ -40,38 +58,45 @@ async function fileBase64(file) {
   }
   return btoa(content);
 }
+export {fileBase64, formatCnpj};
 
-function certificatePanel(base, state, canEdit, signal) {
-  const details = element('div', {}, certificateDetails(state.certificate));
-  const scope = muted('A validade exibida vem do arquivo A1. O acesso fiscal depende dos requisitos da SEFIN ou do ADN.');
-  if (!canEdit) return panel('Certificado A1', details, scope);
-  if (!state.mfa_verified) {
+export function certificatePanel(base, state, canEdit, signal, onChange) {
+  const listing = element('div', {});
+  const remove = canEdit && state.mfa_verified ? button('Remover', true) : null;
+  const removeStatus = statusMessage();
+  const show = (certificate) => {
+    state.certificate = certificate;
+    listing.replaceChildren(certificateTable(certificate, certificate.status === 'ausente' ? null : remove));
+    onChange?.(certificate);
+  };
+  show(state.certificate);
+  const registered = element('section', {class: 'panel nfse-card'}, element('h2', {}, 'Certificado cadastrado'), listing, removeStatus,
+    muted('O Emissor Nacional aceita o e-CNPJ A1 do prestador. Você recebe o aviso "Vence em breve" 30 dias antes do vencimento.'));
+  if (!canEdit) {
+    return element('div', {class: 'nfse-split'}, registered);
+  }
+  remove?.addEventListener('click', runAction(remove, removeStatus, async () => {
+    if (!window.confirm('Remover o certificado? Sem ele, novas notas não podem ser emitidas.')) return;
+    await api(base + '/certificate', {method: 'DELETE', signal, detail: true});
+    show({status: 'ausente'});
+    return 'Certificado removido.';
+  }));
+
+  let sender;
+  if (!state.encryption_configured) {
+    sender = notice('O armazenamento seguro de certificados precisa ser ativado pela FuturaNext.');
+  } else if (!state.mfa_verified) {
     const stepUp = button('Verificar em duas etapas', true);
     const status = statusMessage();
     const stepUpTarget = element('div', {class: 'stack'});
     stepUp.addEventListener('click', runAction(stepUp, status, () => requireMfa(stepUpTarget), {singleUse: true}));
-    return panel('Certificado A1', details, scope, stepUp, status, stepUpTarget);
-  }
-
-  const remove = button('Remover certificado', true);
-  remove.hidden = state.certificate.status === 'ausente';
-  const removeStatus = statusMessage();
-  const show = (certificate) => {
-    details.replaceChildren(certificateDetails(certificate));
-    remove.hidden = certificate.status === 'ausente';
-  };
-  remove.addEventListener('click', runAction(remove, removeStatus, async () => {
-    if (!window.confirm('Remover o certificado desta ferramenta?')) return;
-    await api(base + '/certificate', {method: 'DELETE', signal});
-    show({status: 'ausente'});
-    return 'Certificado removido.';
-  }));
-  const upload = state.encryption_configured
-    ? actionForm([
-      inputField('Arquivo A1', 'certificate', {type: 'file', accept: '.pfx,.p12', required: true},
-        'Use um arquivo .pfx ou .p12 de até 128 KiB. Um novo arquivo substitui o atual.'),
+    sender = element('div', {class: 'stack compact'},
+      muted('Por segurança, enviar ou remover o certificado exige a verificação em duas etapas.'), stepUp, status, stepUpTarget);
+  } else {
+    sender = actionForm([
+      inputField('Arquivo do certificado', 'certificate', {type: 'file', accept: '.pfx,.p12', required: true}),
       inputField('Senha do certificado', 'password', {type: 'password', autocomplete: 'off', maxlength: 1024}),
-    ], 'Salvar certificado', async (data, form) => {
+    ], 'Validar e salvar', async (data, form) => {
       const file = data.get('certificate');
       if (!file?.name || !/\.(?:pfx|p12)$/i.test(file.name) || file.size > CERTIFICATE_LIMIT) {
         throw new UserMessage('Selecione um arquivo .pfx ou .p12 de até 128 KiB.');
@@ -81,60 +106,26 @@ function certificatePanel(base, state, canEdit, signal) {
           method: 'PUT',
           body: {content_base64: await fileBase64(file), password: data.get('password')},
           signal,
+          detail: true,
         });
         show(certificate);
         form.reset();
-        return 'Certificado salvo.';
-      } catch (error) {
-        if (error.status === 422) {
-          throw new UserMessage('Confira o arquivo, a senha e as datas de validade do certificado.');
-        }
-        throw error;
+        return 'Certificado validado e salvo.';
       } finally {
         form.elements.namedItem('password').value = '';
       }
-    })
-    : notice('O armazenamento de certificados precisa ser configurado pela FuturaNext.');
-  return panel('Certificado A1', details, scope, upload, remove, removeStatus);
+    });
+  }
+  const upload = element('section', {class: 'panel nfse-card'},
+    element('h2', {}, 'Enviar certificado A1'),
+    muted('Arquivo .pfx ou .p12 do e-CNPJ. O arquivo e a senha ficam cifrados no servidor e nunca são exibidos novamente.'),
+    sender,
+    element('small', {class: 'muted'}, 'Ao salvar, o certificado anterior desta ferramenta é substituído.'));
+  return element('div', {class: 'nfse-split'}, upload, registered);
 }
-
-const emissionFields = [
-  {name: 'issuer_cnpj', label: 'CNPJ do prestador', maxlength: 24, required: true},
-  {name: 'municipal_registration', label: 'Inscrição municipal', maxlength: 30},
-  {name: 'municipality_ibge', label: 'Código IBGE do município', inputmode: 'numeric', maxlength: 7, pattern: '[0-9]{7}', required: true},
-  {name: 'national_tax_code', label: 'Código de tributação nacional', inputmode: 'numeric', maxlength: 6, pattern: '[0-9]{6}', required: true},
-  {name: 'municipal_tax_code', label: 'Código de tributação municipal', inputmode: 'numeric', maxlength: 3, pattern: '[0-9]{3}'},
-  {name: 'nbs_code', label: 'Código NBS', inputmode: 'numeric', maxlength: 9, pattern: '[0-9]{9}'},
-  {name: 'dps_series', label: 'Série da DPS', inputmode: 'numeric', maxlength: 5, pattern: '[0-9]{1,5}', required: true},
-  {name: 'service_description', label: 'Descrição padrão do serviço', maxlength: 500},
-];
 
 function environmentLabel(value) {
   return environments.find(([id]) => id === value)?.[1];
-}
-
-function emissionPanel(base, settings, canEdit, signal) {
-  if (!canEdit) {
-    const entries = settings && [
-      ['Ambiente previsto', environmentLabel(settings.environment)],
-      ...emissionFields.filter(({name}) => settings[name]).map(({name, label}) => [
-        label, name === 'issuer_cnpj' ? formatCnpj(settings[name]) : settings[name],
-      ]),
-    ];
-    return panel('Dados do prestador', entries ? definitionList(entries) : muted('Dados do prestador pendentes.'));
-  }
-  const recorded = {dps_series: '1', ...settings};
-  const editor = actionForm([
-    environmentField(recorded.environment),
-    ...emissionFields.map(({label, name, ...attributes}) => inputField(label, name, {
-      type: 'text', value: recorded[name] ?? '', ...attributes,
-    })),
-  ], 'Salvar dados do prestador', async (data, form) => {
-    const updated = await api(base + '/settings', {method: 'PUT', body: Object.fromEntries(data), signal});
-    form.elements.namedItem('issuer_cnpj').value = formatCnpj(updated.issuer_cnpj);
-    return 'Dados do prestador salvos.';
-  });
-  return panel('Dados do prestador', editor);
 }
 
 function consultationPanel(base, settings, canEdit, signal) {
@@ -188,51 +179,20 @@ function consultationPanel(base, settings, canEdit, signal) {
   return panel('CNPJs para consulta', editor);
 }
 
-function templateDownload(base, {label, variant, filename}, signal) {
-  const download = button(label, true);
-  const status = statusMessage();
-  download.addEventListener('click', runAction(download, status, async () => {
-    const blob = await api(base + '/template?variant=' + variant, {signal, responseType: 'blob'});
-    const objectUrl = URL.createObjectURL(blob);
-    const anchor = element('a', {href: objectUrl, download: filename});
-    document.body.append(anchor);
-    anchor.click();
-    anchor.remove();
-    setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
-    return 'Modelo baixado.';
-  }));
-  return element('div', {}, download, status);
-}
-
-function templatePanel(base, signal) {
-  return panel('Planilha de emissão',
-    muted('Escolha o arquivo para o fluxo que sua empresa utiliza.'),
-    templateDownload(base, {
-      label: 'Baixar modelo genérico',
-      variant: 'generico',
-      filename: 'modelo-nfse-emissao-v1.0.xlsx',
-    }, signal),
-    templateDownload(base, {
-      label: 'Baixar modelo compatível com o robô CCP',
-      variant: 'ccp',
-      filename: 'Base_Emissao_Nota_Fiscal.xlsx',
-    }, signal),
-  );
-}
-
 export async function renderFiscal(target, {tenant, tool, signal, canEdit}) {
   const base = '/tenants/' + resource(tenant.id) + '/tools/' + resource(tool.slug) + '/fiscal';
   const state = await api(base, {signal});
   if (signal?.aborted) return;
-  const emission = tool.slug === 'nfse';
-  const pending = emission
-    ? 'A transmissão ao Emissor Nacional depende de homologação e autorização do prestador.'
-    : 'A consulta de notas emitidas depende de homologação do acesso ao ADN para os CNPJs cadastrados.';
+  if (tool.slug === 'nfse') {
+    const {renderEmissor} = await import('./nfse.js');
+    if (!signal?.aborted) renderEmissor(target, {base, state, tool, signal, canEdit: canEdit ?? state.can_edit});
+    return;
+  }
+  const pending = 'A consulta de notas emitidas depende de homologação do acesso ao ADN para os CNPJs cadastrados.';
   target.replaceChildren(
     notice(pending),
-    emission ? emissionPanel(base, state.settings, canEdit, signal) : consultationPanel(base, state.settings, canEdit, signal),
+    consultationPanel(base, state.settings, canEdit, signal),
     certificatePanel(base, state, canEdit, signal),
-    ...(emission ? [templatePanel(base, signal)] : []),
     element('a', {
       href: 'https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/documentacao-atual',
       target: '_blank', rel: 'noopener noreferrer',

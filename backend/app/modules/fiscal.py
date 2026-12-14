@@ -25,6 +25,7 @@ from .fiscal_template import (
     emission_template,
     legacy_ccp_template,
 )
+from .nfse.routes import next_dps_number
 
 router = APIRouter(
     prefix="/api/v1/tenants/{tenant_id}/tools/{tool_slug}/fiscal",
@@ -41,7 +42,7 @@ def get_certificate(repo: Repository, tenant_id: UUID, tool_slug: ToolSlug) -> C
     row = (
         repo.connection.execute(
             text("""
-            SELECT not_before, not_after, updated_at FROM futuranext.fiscal_certificates
+            SELECT not_before, not_after, updated_at, holder, holder_cnpj FROM futuranext.fiscal_certificates
             WHERE tenant_id = :tenant_id AND tool_slug = :tool_slug
         """),
             {"tenant_id": tenant_id, "tool_slug": tool_slug},
@@ -86,12 +87,16 @@ def fiscal_status(
             {"tenant_id": tenant_id, "tool_slug": tool_slug},
         )
         certificate = get_certificate(repo, tenant_id, tool_slug)
+        next_number = next_dps_number(repo.connection, tenant_id, settings) if tool_slug == "nfse" else None
+        can_edit = repo.can_use_tool(tenant_id, tool_slug, write=True)
     return FiscalView(
         tool_slug=tool_slug,
         settings=settings,
         certificate=certificate,
         encryption_configured=configured_key(request) is not None,
         mfa_verified=identity.aal == "aal2",
+        can_edit=can_edit,
+        next_dps_number=next_number,
     )
 
 
@@ -163,11 +168,13 @@ def upload_certificate(
         repo.connection.execute(
             text("""
                 INSERT INTO futuranext.fiscal_certificates (
-                    tenant_id, tool_slug, not_before, not_after, sealed_payload
-                ) VALUES (:tenant_id, :tool_slug, :not_before, :not_after, :sealed_payload)
+                    tenant_id, tool_slug, not_before, not_after, sealed_payload, holder, holder_cnpj
+                ) VALUES (:tenant_id, :tool_slug, :not_before, :not_after, :sealed_payload, :holder,
+                          :holder_cnpj)
                 ON CONFLICT (tenant_id, tool_slug) DO UPDATE SET
                     not_before = :not_before, not_after = :not_after,
-                    sealed_payload = :sealed_payload, updated_at = now()
+                    sealed_payload = :sealed_payload, holder = :holder, holder_cnpj = :holder_cnpj,
+                    updated_at = now()
             """),
             {
                 "tenant_id": tenant_id,
@@ -175,6 +182,8 @@ def upload_certificate(
                 "not_before": certificate.not_before,
                 "not_after": certificate.not_after,
                 "sealed_payload": certificate.sealed_payload,
+                "holder": certificate.holder,
+                "holder_cnpj": certificate.holder_cnpj,
             },
         )
         return get_certificate(repo, tenant_id, tool_slug)

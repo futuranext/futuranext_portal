@@ -49,13 +49,14 @@ const apiErrors = new Map([
 ]);
 
 export class ApiError extends UserMessage {
-  constructor(status) {
-    super(apiErrors.get(status) ?? 'O serviço está indisponível. Tente novamente em instantes.');
+  constructor(status, message) {
+    super(message || apiErrors.get(status) || 'O serviço está indisponível. Tente novamente em instantes.');
     this.status = status;
   }
 }
 
-export async function api(path, {method = 'GET', body, signal, responseType = 'json', timeoutMs = 15000} = {}) {
+// detail: true mostra a mensagem do servidor (texto em "detail") em vez da mensagem genérica do código HTTP.
+export async function api(path, {method = 'GET', body, signal, responseType = 'json', timeoutMs = 15000, detail = false} = {}) {
   const current = await session();
   if (!current) throw new ApiError(401);
   const timeout = AbortSignal.timeout(timeoutMs);
@@ -81,7 +82,18 @@ export async function api(path, {method = 'GET', body, signal, responseType = 'j
     if (signal?.aborted) throw error;
     throw new UserMessage('Não foi possível conectar ao serviço. Confira sua conexão e tente novamente.');
   }
-  if (!response.ok) throw new ApiError(response.status);
+  if (!response.ok) {
+    let message;
+    if (detail && response.status < 500) {
+      try {
+        const data = await response.json();
+        if (typeof data?.detail === 'string') message = data.detail;
+      } catch {
+        message = undefined;
+      }
+    }
+    throw new ApiError(response.status, message);
+  }
   if (response.status === 204) return null;
   return responseType === 'blob' ? response.blob() : response.json();
 }
