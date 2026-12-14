@@ -77,7 +77,7 @@ function aptitudeOptions(rules: Rules): { code: string; label: string }[] {
   const names = new Map<string, Set<string>>()
   const add = (code: any, name: any) => {
     const key = String(code ?? '').trim()
-    if (!key) return
+    if (!/^\d+$/.test(key)) return // só códigos de utilização (a aba Idades tem chaves como minMeses)
     if (!names.has(key)) names.set(key, new Set())
     if (name) names.get(key)!.add(String(name).trim())
   }
