@@ -35,19 +35,17 @@ function certificateTable(current, removeButton) {
     return element('p', {class: 'muted nfse-empty'}, 'Nenhum certificado cadastrado. Envie o arquivo A1 ao lado.');
   }
   const date = (value) => value ? new Date(value).toLocaleDateString('pt-BR') : '—';
-  const holder = element('td', {},
-    element('strong', {}, current.holder || 'Titular não identificado'),
-    current.holder ? null : element('small', {class: 'muted nfse-block'}, 'Reenvie o arquivo para exibir o titular.'));
-  return element('div', {class: 'nfse-table-wrap'}, element('table', {class: 'nfse-table'},
-    element('thead', {}, element('tr', {}, ...['Titular', 'CNPJ', 'Validade', 'Situação', 'Enviado em', '']
-      .map((text) => element('th', {scope: 'col'}, text)))),
-    element('tbody', {}, element('tr', {},
-      holder,
-      element('td', {class: 'nfse-mono'}, current.holder_cnpj ? formatCnpj(current.holder_cnpj) : '—'),
-      element('td', {}, date(current.not_after)),
-      element('td', {}, certificateBadge(current)),
-      element('td', {}, current.updated_at ? dateTime(current.updated_at) : '—'),
-      element('td', {}, removeButton ?? '')))));
+  const item = (label, ...value) => element('div', {class: 'nfse-cert-item'}, element('dt', {}, label), element('dd', {}, ...value));
+  return element('div', {class: 'nfse-cert'},
+    element('dl', {class: 'nfse-cert-grid'},
+      element('div', {class: 'nfse-cert-item nfse-cert-holder'}, element('dt', {}, 'Titular'),
+        element('dd', {}, element('strong', {}, current.holder || 'Titular não identificado'),
+          current.holder ? null : element('small', {class: 'muted nfse-block'}, 'Reenvie o arquivo para exibir o titular.'))),
+      item('CNPJ', element('span', {class: 'nfse-mono'}, current.holder_cnpj ? formatCnpj(current.holder_cnpj) : '—')),
+      item('Validade', date(current.not_after)),
+      item('Situação', certificateBadge(current)),
+      item('Enviado em', current.updated_at ? dateTime(current.updated_at) : '—')),
+    removeButton ? element('div', {class: 'nfse-cert-actions'}, removeButton) : null);
 }
 
 async function fileBase64(file) {
