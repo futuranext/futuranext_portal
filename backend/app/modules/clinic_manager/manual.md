@@ -34,7 +34,7 @@ O Clinic Manager é a ferramenta da clínica no portal da FuturaNext. As abas fi
 - A baixa sai sempre do lote que vence primeiro. Avisos "Repor" e "Vence em 30 dias".
 
 ## Financeiro (administrador)
-- Resultado do período: faturamento, descontos, taxas, receita líquida, comissões, despesas pagas e resultado; comissões por profissional; aniversariantes; clientes sem retorno; estoque a repor.
+- Resultado do período: faturamento, descontos, taxas, receita líquida, comissões, despesas pagas e resultado; comissões por profissional; estoque a repor. (Aniversariantes e clientes sem retorno ficam em Clientes › Relacionamento.)
 - Despesas: lançar, marcar como paga ou cancelar.
 - Taxas das formas de pagamento: percentual da maquininha; vale para pagamentos registrados depois da alteração.
 - Comissão: percentual do profissional (cadastro do profissional) e do produto (cadastro do produto), sobre o valor depois do desconto e das taxas.
