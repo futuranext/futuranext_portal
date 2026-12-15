@@ -54,3 +54,15 @@ O Clinic Manager é a ferramenta da clínica no portal da FuturaNext. As abas fi
 ## Cadastrar ou agendar pelo chat (administrador)
 - No chat de ajuda, o administrador escolhe "Cadastrar ou agendar" e escreve, grava um áudio ou envia uma foto. O chat prepara formulários (profissional, procedimento, produto, cliente, agendamento ou cancelamento) e só grava ao clicar em "Confirmar".
 - Não envie fotos de anamnese, prontuário ou do corpo do cliente.
+
+## Importar dados de outro sistema (Avec)
+
+Em "Importar dados" (só administrador), envie os relatórios do Avec em Excel: 0004 (clientes), 0051 (agendamentos), 0067 (pacotes ativos), 0006 (créditos e dívidas) e a lista de serviços. Clique em "Conferir arquivos": nada é gravado nessa etapa. Escolha o procedimento correspondente aos serviços que aparecem na agenda sem cadastro e o profissional de cada nome da agenda, e clique em "Importar agora". Importar de novo os mesmos arquivos não duplica. Os clientes entram sem autorização de WhatsApp e e-mail: marque na ficha quando o cliente autorizar. Pacotes entram só com as sessões que faltam e valor zero.
+
+## Saldo do cliente (crédito ou dívida)
+
+Na ficha do cliente, aba "Saldo", aparece o saldo atual e os lançamentos. O administrador pode lançar crédito, dívida ou quitação de dívida, sempre com motivo. Na comanda, quando o cliente tem crédito, a forma de pagamento "Saldo do cliente" fica disponível; o valor usado sai do saldo ao fechar a comanda.
+
+## Encaixe e atendimentos no mesmo horário
+
+Em Agenda, "Encaixe (fora do expediente ou no mesmo horário)" permite marcar um atendimento fora do expediente ou no mesmo horário de outro do mesmo profissional. Só a equipe faz encaixes: o atendente do WhatsApp agenda apenas em horários livres e nunca sobre um encaixe. Sala e equipamento não podem ser usados por dois atendimentos ao mesmo tempo.

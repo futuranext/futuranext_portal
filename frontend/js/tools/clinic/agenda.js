@@ -56,7 +56,7 @@ function entryCard(item, model, view, save) {
       const fit = element('input', {type: 'checkbox', 'aria-label': 'Encaixe'});
       const move = button('Remarcar', true);
       move.addEventListener('click', runAction(move, status, () => save(`/appointments/${resource(item.id)}`,
-        {method: 'PATCH', body: {starts_at: when.value, fit_in: fit.checked}}, 'Atendimento remarcado.', {409: 'Horário indisponível ou fora do expediente. Marque "encaixe" para agendar fora do expediente.'})));
+        {method: 'PATCH', body: {starts_at: when.value, fit_in: fit.checked}}, 'Atendimento remarcado.', {409: 'Horário ocupado ou fora do expediente. Marque "encaixe" para agendar mesmo assim (inclusive no mesmo horário de outro atendimento).'})));
       more.append(element('span', {class: 'clinic-inline'}, when, element('label', {class: 'check'}, fit, 'encaixe'), move));
     }
   }
@@ -186,6 +186,7 @@ function bookingPanel(base, model, view, signal, save) {
     if (!fitWhen.value) throw new UserMessage('Informe o horário do encaixe.');
     return book({professional_id: professional.value, starts_at: fitWhen.value, fit_in: true}, 'Encaixe agendado.');
   }));
+  const fitHint = element('p', {class: 'muted'}, 'Encaixe: pode ficar fora do expediente ou no mesmo horário de outro atendimento. Só a equipe faz encaixes; o atendente do WhatsApp agenda apenas em horários livres.');
 
   const quick = element('details', {class: 'clinic-disclosure'}, element('summary', {}, 'Cliente novo? Cadastre aqui'),
     actionForm(clientFields(null, {compact: true}), 'Cadastrar e selecionar', async (data, form) => {
@@ -205,8 +206,8 @@ function bookingPanel(base, model, view, signal, save) {
       field('Cliente', clientBox), quick,
       field('Procedimento', procedure), packageField, field('Profissional', professional), field('Dia', day), notes,
       element('div', {class: 'form-actions'}, search), slots,
-      element('details', {class: 'clinic-disclosure'}, element('summary', {}, 'Encaixe fora do expediente'),
-        element('div', {class: 'form-actions'}, fitWhen, fitButton)),
+      element('details', {class: 'clinic-disclosure'}, element('summary', {}, 'Encaixe (fora do expediente ou no mesmo horário)'),
+        element('div', {class: 'form-actions'}, fitWhen, fitButton), fitHint),
       status) : element('p', {class: 'muted'}, 'Cadastre ao menos um procedimento com profissional e expediente.'));
 }
 

@@ -125,6 +125,16 @@ def test_reception_books_and_admin_manages_the_catalog(clinic: Clinic) -> None:
     assert book(clinic, team, "10:30").status_code == 409  # sobrepõe
     assert book(clinic, team, "11:30").status_code == 409  # termina depois do expediente
     assert book(clinic, team, "12:00", fit_in=True).status_code == 201  # encaixe
+    # Encaixe simultâneo: só a equipe, e um atendimento comum não cai sobre ele.
+    simultaneous = book(clinic, team, "10:30", fit_in=True)
+    assert simultaneous.status_code == 201, simultaneous.text
+    assert book(clinic, team, "11:00").status_code == 409
+    free_now = clinic.client.get(f"{clinic.path()}/availability", headers=clinic.who(clinic.dani), params={
+        "procedure_id": team["procedure"]["id"], "day": str(team["day"])}).json()
+    assert "14:00" not in [item["starts_at"][11:16] for item in free_now]  # 11:00 BRT ocupado pelo encaixe
+    cancel = clinic.client.patch(f"{clinic.path()}/appointments/{simultaneous.json()['id']}", headers=clinic.who(clinic.dani),
+                                 json={"status": "cancelled", "cancel_reason": "teste"})
+    assert cancel.status_code == 200, cancel.text
     slots = clinic.client.get(f"{clinic.path()}/availability", headers=clinic.who(clinic.dani), params={
         "procedure_id": team["procedure"]["id"], "day": str(team["day"])}).json()
     assert "13:00" not in [item["starts_at"][11:16] for item in slots]

@@ -307,6 +307,8 @@ body.wide-tool .workspace-layout { grid-template-columns: 10rem minmax(0, 1fr); 
 .clinic-badge { display: inline-block; padding: .1rem .5rem; border-radius: 999px; background: #eef2f4; color: var(--ink); font-size: .75rem; font-weight: 700; white-space: nowrap; }
 .clinic-badge.ok { background: var(--pale-green); color: #0b5d3b; }
 .clinic-badge.warn { background: #fff3d6; color: #7a4b00; }
+.clinic-negative { color: #a12a2a; font-weight: 600; }
+.clinic-import-problems { max-height: 16rem; overflow: auto; margin: .5rem 0 0; padding-left: 1.2rem; font-size: .9rem; }
 .clinic-badge.info { background: #e3f0fb; color: #164a72; }
 .clinic-badge.off { background: #f1f1f1; color: #5c5c5c; }
 .clinic-disclosure { border: 1px solid var(--border); border-radius: 10px; padding: .5rem .75rem; background: #fff; }

@@ -309,7 +309,10 @@ def create_appointment(tenant_id: UUID, body: AppointmentCreate, database: Data,
         return created
 
 
-def _check_time(repo: ClinicRepository, professional_id: UUID, start: datetime, end: datetime, *, fit_in: bool) -> None:
+def _check_time(repo: ClinicRepository, professional_id: UUID, start: datetime, end: datetime, *, fit_in: bool,
+                exclude: UUID | None = None) -> None:
+    """Prazo, expediente e ocupação. O encaixe (só pela equipe) pode ficar fora do expediente e no mesmo horário
+    de outro atendimento; os demais, inclusive os do WhatsApp, só em horário livre (chamar sob lock_professional)."""
     now = datetime.now(UTC)
     settings = repo.settings()
     if start < now - timedelta(minutes=5):
@@ -320,6 +323,9 @@ def _check_time(repo: ClinicRepository, professional_id: UUID, start: datetime, 
         day = start.astimezone(CLINIC_TZ).date()
         if not inside(start, end, shifts(day, _windows(repo, professional_id, day))):
             raise HTTPException(409, "Fora do expediente do profissional. Marque como encaixe para agendar mesmo assim.")
+        taken = [row for row in repo.busy(start, end, exclude) if row["professional_id"] == professional_id]
+        if taken:
+            raise HTTPException(409, "Horário ocupado. Marque como encaixe para agendar no mesmo horário.")
 
 
 def _room_for(repo: ClinicRepository, procedure: Record, room_id: UUID | None, unit_id: UUID | None,
@@ -369,7 +375,7 @@ def update_appointment(tenant_id: UUID, appointment_id: UUID, body: AppointmentU
                 raise HTTPException(409, "Este profissional não realiza o procedimento.")
             start = aware(body.starts_at) if body.starts_at else current["starts_at"]
             end = start + (current["ends_at"] - current["starts_at"])
-            _check_time(repo, professional, start, end, fit_in=body.fit_in)
+            _check_time(repo, professional, start, end, fit_in=body.fit_in, exclude=appointment_id)
             procedure = require(repo.catalog_item("procedures", current["procedure_id"]), "Procedimento")
             room = body.room_id
             if room is None and current["room_id"]:

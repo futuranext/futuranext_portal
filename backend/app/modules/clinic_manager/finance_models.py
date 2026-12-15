@@ -10,6 +10,8 @@ from .models import Strict
 
 Method = Literal["dinheiro", "pix", "debito", "credito", "credito_parcelado", "outro"]
 METHODS: tuple[str, ...] = ("dinheiro", "pix", "debito", "credito", "credito_parcelado", "outro")
+# Pagamento com o crédito do cliente (saldo a favor): sem taxa, debitado do extrato ao fechar a comanda.
+PaymentMethod = Literal["dinheiro", "pix", "debito", "credito", "credito_parcelado", "outro", "saldo_cliente"]
 ExpenseCategory = Literal["aluguel", "pessoal", "produtos", "equipamentos", "marketing", "impostos", "servicos", "outros"]
 Reason = Annotated[str, StringConstraints(strip_whitespace=True, max_length=200)]
 
@@ -76,7 +78,7 @@ class SaleItemInput(Strict):
 
 
 class PaymentInput(Strict):
-    method: Method
+    method: PaymentMethod
     amount_cents: int = Field(ge=1, le=999_999_999)
     installments: int = Field(1, ge=1, le=24)
 

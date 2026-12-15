@@ -27,7 +27,9 @@ from .modules.billing import router as billing_router
 from .modules.catalog import router as catalog_router
 from .modules.clinic_manager.assistant import admin_router as clinic_ai_admin_router
 from .modules.clinic_manager.assistant import router as clinic_assistant_router
+from .modules.clinic_manager.credits import router as clinic_credits_router
 from .modules.clinic_manager.finance import router as clinic_finance_router
+from .modules.clinic_manager.import_routes import router as clinic_import_router
 from .modules.clinic_manager.records import router as clinic_records_router
 from .modules.clinic_manager.routes import router as clinic_router
 from .modules.clinic_manager.whatsapp_routes import router as clinic_whatsapp_router
@@ -81,6 +83,7 @@ LANDING_FILES = {
 UUID_PATTERN = "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
 ASSISTANT_UPLOAD = re.compile(rf"/api/v1/tenants/{UUID_PATTERN}/assistant/(barbearia|clinica)/interpret")
 CLINIC_FILE_UPLOAD = re.compile(rf"/api/v1/tenants/{UUID_PATTERN}/clinic/clients/{UUID_PATTERN}/files")
+CLINIC_IMPORT = re.compile(rf"/api/v1/tenants/{UUID_PATTERN}/clinic/import/(preview|apply)")
 NFSE_BATCH_UPLOAD = re.compile(rf"/api/v1/tenants/{UUID_PATTERN}/tools/nfse/fiscal/batches")
 
 
@@ -120,6 +123,9 @@ class RequestSizeLimit:
         elif scope["method"] == "POST" and NFSE_BATCH_UPLOAD.fullmatch(path):
             # Planilha de emissão (até 5 MB) em base64.
             limit = 7 * 1024 * 1024 + 4096
+        elif scope["method"] == "POST" and CLINIC_IMPORT.fullmatch(path):
+            # Arquivos exportados do Avec (até 6 MB somados) em base64.
+            limit = 9 * 1024 * 1024
         elif scope["method"] == "POST" and CLINIC_FILE_UPLOAD.fullmatch(path):
             # Foto ou documento do prontuário (até 5 MB) em base64.
             limit = 8 * 1024 * 1024
@@ -292,6 +298,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(clinic_router)
     app.include_router(clinic_records_router)
     app.include_router(clinic_finance_router)
+    app.include_router(clinic_credits_router)
+    app.include_router(clinic_import_router)
     app.include_router(clinic_whatsapp_router)
     app.include_router(clinic_assistant_router)
     app.include_router(clinic_ai_admin_router)

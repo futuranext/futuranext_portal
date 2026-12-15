@@ -1,7 +1,7 @@
 // Clientes do Clinic Manager: busca, cadastro, consentimento de contato e histórico.
 import {api, resource} from '../../client.js';
-import {actionForm, button, checkField, definitionList, element, field, inputField, panel, select} from '../../ui.js';
-import {badge, dateLabel, formatPhone, hour, money, statusLabel, table} from './common.js';
+import {actionForm, button, checkField, definitionList, element, field, inputField, panel, select, UserMessage} from '../../ui.js';
+import {badge, dateLabel, formatPhone, hour, money, statusLabel, table, toCents} from './common.js';
 import {budgetsPanel, clinicalPanel, packagesPanel} from './records.js';
 
 const genders = [['', 'Não informado'], ['feminino', 'Feminino'], ['masculino', 'Masculino'], ['outro', 'Outro'], ['nao_informar', 'Prefere não informar']];
@@ -50,6 +50,41 @@ function history(items) {
   ]), 'Nenhum atendimento ainda.');
 }
 
+const creditKind = {importacao: 'Importação', ajuste: 'Lançamento manual', comanda: 'Comanda'};
+
+// Saldo do cliente: crédito (a favor) ou dívida. A recepção consulta; o administrador lança.
+async function creditsPanel(base, item, canEdit, signal, again) {
+  const path = `${base}/clients/${resource(item.id)}/credits`;
+  const data = await api(path, {signal});
+  const value = data.balance_cents;
+  const summary = value > 0 ? `${money(value)} de crédito a favor do cliente`
+    : value < 0 ? `${money(-value)} em dívida` : 'Sem saldo';
+  const parts = [
+    element('p', {}, element('strong', {}, 'Saldo atual: '), value ? badge(summary, value < 0 ? 'warn' : 'ok') : summary),
+    element('p', {class: 'muted'}, 'O crédito pode ser usado como forma de pagamento na comanda ("Saldo do cliente").'),
+    table(['Data', 'Origem', 'Motivo', 'Valor'], data.moves.map((move) => [
+      `${dateLabel(move.created_at)} ${hour(move.created_at)}`, creditKind[move.kind] ?? move.kind, move.reason,
+      element('span', {class: move.amount_cents < 0 ? 'clinic-negative' : ''}, money(move.amount_cents)),
+    ]), 'Nenhum lançamento.'),
+  ];
+  if (canEdit) {
+    const kind = select([['credit', 'Crédito (a favor do cliente)'], ['debt', 'Dívida (cliente deve)'], ['settle', 'Quitação de dívida recebida']], {name: 'kind'});
+    parts.push(element('details', {class: 'clinic-disclosure'}, element('summary', {}, 'Lançar crédito ou dívida'),
+      actionForm([
+        field('Tipo', kind, 'Quitação: use depois de receber o valor da dívida (o recebimento não entra no caixa por aqui).'),
+        inputField('Valor (R$)', 'amount', {inputmode: 'decimal', required: true, placeholder: '0,00'}),
+        inputField('Motivo', 'reason', {required: true, minlength: 2, maxlength: 300}),
+      ], 'Lançar', async (form) => {
+        const cents = toCents(form.get('amount'));
+        if (!(cents > 0)) throw new UserMessage('Informe um valor maior que zero.');
+        await api(path, {method: 'POST', signal, body: {amount_cents: form.get('kind') === 'debt' ? -cents : cents,
+          reason: String(form.get('reason')).trim()}});
+        await again();
+      })));
+  }
+  return element('div', {class: 'stack'}, ...parts);
+}
+
 export async function clientsView(base, signal, save, model, canEdit) {
   const results = element('div', {class: 'stack'});
   const detail = element('div', {class: 'stack'});
@@ -60,7 +95,7 @@ export async function clientsView(base, signal, save, model, canEdit) {
     const item = await api(`${base}/clients/${resource(id)}`, {signal});
     if (signal?.aborted) return;
     const section = element('div', {class: 'stack'});
-    const sections = [['history', 'Cadastro e histórico'], ['clinical', 'Prontuário'], ['packages', 'Pacotes'], ['budgets', 'Orçamentos']];
+    const sections = [['history', 'Cadastro e histórico'], ['clinical', 'Prontuário'], ['packages', 'Pacotes'], ['credits', 'Saldo'], ['budgets', 'Orçamentos']];
     const nav = element('nav', {class: 'form-actions clinic-tabs', 'aria-label': 'Ficha do cliente'});
     const show = async (key) => {
       for (const control of nav.children) control.setAttribute('aria-current', control.dataset.key === key ? 'page' : 'false');
@@ -68,6 +103,7 @@ export async function clientsView(base, signal, save, model, canEdit) {
       if (key === 'history') section.replaceChildren(overview);
       else if (key === 'clinical') section.replaceChildren(await clinicalPanel(base, item, canEdit, signal));
       else if (key === 'packages') section.replaceChildren(await packagesPanel(base, item, model, signal, again));
+      else if (key === 'credits') section.replaceChildren(await creditsPanel(base, item, canEdit, signal, again));
       else section.replaceChildren(await budgetsPanel(base, model, signal, again, item));
     };
     for (const [key, label] of sections) {

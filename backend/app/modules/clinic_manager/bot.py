@@ -497,7 +497,7 @@ class Tools:
                 return "Não foi possível: profissional indisponível para este procedimento."
             start = datetime.fromisoformat(pending["inicio"])
             end = start + (item["ends_at"] - item["starts_at"])
-            _check_time(repo, professional, start, end, fit_in=False)
+            _check_time(repo, professional, start, end, fit_in=False, exclude=item["id"])
             procedure = repo.catalog_item("procedures", item["procedure_id"])
             room = _room_for(repo, procedure, None, item["unit_id"], start, end, item["id"])
             moved = repo.update_appointment(item["id"], {"starts_at": start, "ends_at": end, "professional_id": professional,

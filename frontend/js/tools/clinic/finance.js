@@ -6,8 +6,9 @@ import {
 import {activeOnly, badge, centsInput, dateLabel, formatPhone, hour, money, options, percent, shiftDate, table, toCents, today} from './common.js';
 
 export const methodLabel = {dinheiro: 'Dinheiro', pix: 'Pix', debito: 'Cartão de débito', credito: 'Cartão de crédito',
-  credito_parcelado: 'Crédito parcelado', outro: 'Outro'};
-const methods = Object.entries(methodLabel);
+  credito_parcelado: 'Crédito parcelado', outro: 'Outro', saldo_cliente: 'Saldo do cliente'};
+// Formas com taxa configurável (o saldo do cliente não tem taxa).
+const methods = Object.entries(methodLabel).filter(([key]) => key !== 'saldo_cliente');
 const unitLabel = {un: 'unidade', ml: 'ml', g: 'g', cx: 'caixa', fr: 'frasco'};
 const usageLabel = {use: 'Uso nos atendimentos', sale: 'Venda', both: 'Uso e venda'};
 const movementLabel = {entry: 'Entrada', use: 'Consumo', sale: 'Venda', adjust: 'Ajuste', loss: 'Perda'};
@@ -52,7 +53,9 @@ function saleEditor(base, sale, model, products, signal, refresh) {
   const content = [
     definitionList([['Cliente', sale.client_name || 'Sem cliente'], ['Aberta em', `${dateLabel(sale.created_at)} ${hour(sale.created_at)}`],
       ['Subtotal', money(sale.gross_cents)], ['Desconto', money(sale.discount_cents)], ['Total', money(sale.total_cents)],
-      ['Pago', money(sale.paid_cents)], ['Em aberto', money(sale.due_cents)]]),
+      ['Pago', money(sale.paid_cents)], ['Em aberto', money(sale.due_cents)],
+      ...(sale.client_balance_cents ? [['Saldo do cliente', sale.client_balance_cents > 0
+        ? `${money(sale.client_balance_cents)} de crédito` : `${money(-sale.client_balance_cents)} em dívida`]] : [])]),
     element('h3', {}, 'Itens'), items,
   ];
   if (open) {
@@ -93,7 +96,10 @@ function saleEditor(base, sale, model, products, signal, refresh) {
   }
   content.push(element('h3', {}, 'Pagamentos'), payments);
   if (open) {
-    const method = select(methods, {'aria-label': 'Forma de pagamento'}, 'pix');
+    const creditUsed = sale.payments.filter((item) => item.method === 'saldo_cliente').reduce((total, item) => total + item.amount_cents, 0);
+    const creditLeft = (sale.client_balance_cents ?? 0) - creditUsed;
+    const choices = creditLeft > 0 ? [...methods, ['saldo_cliente', `Saldo do cliente (${money(creditLeft)})`]] : methods;
+    const method = select(choices, {'aria-label': 'Forma de pagamento'}, 'pix');
     const amount = element('input', {inputmode: 'decimal', value: centsInput(Math.max(sale.due_cents, 0)), 'aria-label': 'Valor', class: 'clinic-qty'});
     const parcels = element('input', {type: 'number', min: 1, max: 24, value: 1, 'aria-label': 'Parcelas', class: 'clinic-qty'});
     const parcelsLabel = element('label', {class: 'check'}, parcels, 'parcela(s)');
@@ -103,7 +109,7 @@ function saleEditor(base, sale, model, products, signal, refresh) {
     const pay = button('Registrar pagamento');
     pay.addEventListener('click', runAction(pay, status, () => change('/payments', 'POST', {method: method.value,
       amount_cents: toCents(amount.value), installments: method.value.startsWith('credito') ? Number(parcels.value) : 1}, null,
-    {422: 'O valor passa do que falta pagar.'})));
+    {422: method.value === 'saldo_cliente' ? 'O valor passa do crédito do cliente ou do que falta pagar.' : 'O valor passa do que falta pagar.'})));
     const close = button('Fechar comanda');
     close.addEventListener('click', runAction(close, status, () => change('/close', 'POST', undefined, 'Comanda fechada.',
       {409: 'Para fechar, inclua itens e registre pagamentos que somem o total. Confira também o estoque dos produtos.'})));

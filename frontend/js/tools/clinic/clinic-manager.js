@@ -8,6 +8,7 @@ import {clientsView} from './clients.js';
 import {budgetsView, templatesPanel} from './records.js';
 import {communicationsPanel, financeView, salesView, stockView} from './finance.js';
 import {attendanceView, whatsappView} from './whatsapp.js';
+import {importView} from './import.js';
 import {shiftDate, today} from './common.js';
 
 export async function renderClinicManager(target, {tenant, signal, canEdit}) {
@@ -23,7 +24,8 @@ export async function renderClinicManager(target, {tenant, signal, canEdit}) {
   const feedback = statusMessage();
   const tabs = [['agenda', 'Agenda'], ['attendance', 'Atendimentos'], ['sales', 'Comandas e caixa'], ['clients', 'Clientes'], ['budgets', 'Orçamentos'], ['stock', 'Estoque'],
     ...(canEdit ? [['finance', 'Financeiro']] : []), ['procedures', 'Procedimentos'], ['team', 'Equipe e expediente'],
-    ['structure', 'Salas e equipamentos'], ['whatsapp', 'WhatsApp'], ['settings', 'Configurações']];
+    ['structure', 'Salas e equipamentos'], ['whatsapp', 'WhatsApp'], ['settings', 'Configurações'],
+    ...(canEdit ? [['import', 'Importar dados']] : [])];
   const navigation = element('nav', {class: 'form-actions clinic-tabs', 'aria-label': 'Seções do Clinic Manager'});
   const controls = new Map(tabs.map(([key, label]) => {
     const tab = button(label, true);
@@ -83,6 +85,7 @@ export async function renderClinicManager(target, {tenant, signal, canEdit}) {
     else if (selected === 'procedures') body = proceduresView(model, canEdit, save);
     else if (selected === 'team') body = teamView(model, canEdit, save, canEdit ? await api(`${base}/members`, {signal}).catch(() => []) : []);
     else if (selected === 'structure') body = structureView(model, canEdit, save);
+    else if (selected === 'import') body = await importView(base, signal);
     else body = element('div', {class: 'stack'}, settingsView(model, canEdit, save), canEdit ? await templatesPanel(base, signal) : null,
       canEdit ? await communicationsPanel(base, signal) : null);
     if (signal?.aborted) return;

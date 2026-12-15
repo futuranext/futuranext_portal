@@ -9,6 +9,7 @@ from fastapi import APIRouter, HTTPException, Query
 from sqlalchemy import text
 
 from ...dependencies import CurrentUser, Data
+from .credits import balance, lock_client
 from .finance_models import (
     METHODS,
     DiscountInput,
@@ -254,7 +255,12 @@ def sale_detail(repo: ClinicRepository, sale_id: UUID) -> Record:
     sale["paid_cents"] = sum(payment["amount_cents"] for payment in sale["payments"])
     sale["fees_cents"] = sum(share(payment["amount_cents"], payment["fee_bp"]) for payment in sale["payments"])
     sale["due_cents"] = sale["total_cents"] - sale["paid_cents"]
+    sale["client_balance_cents"] = balance(repo, sale["client_id"]) if sale["client_id"] else None
     return sale
+
+
+def _credit_used(sale: Record) -> int:
+    return sum(payment["amount_cents"] for payment in sale["payments"] if payment["method"] == "saldo_cliente")
 
 
 def _open_sale(repo: ClinicRepository, sale_id: UUID) -> Record:
@@ -405,11 +411,20 @@ def add_payment(tenant_id: UUID, sale_id: UUID, body: PaymentInput, database: Da
         current = sale_detail(repo, sale_id)
         if body.amount_cents > current["due_cents"]:
             raise HTTPException(422, "O pagamento passa do valor em aberto.")
+        fee = 0
+        if body.method == "saldo_cliente":
+            if not current["client_id"]:
+                raise HTTPException(422, "Escolha o cliente da comanda para usar o saldo dele.")
+            available = balance(repo, current["client_id"]) - _credit_used(current)
+            if body.amount_cents > available:
+                raise HTTPException(422, "O cliente não tem crédito suficiente para este valor.")
+        else:
+            fee = fees_of(repo)[body.method]
         repo.connection.execute(text("""
             INSERT INTO clinic_manager.sale_payments (tenant_id, sale_id, method, installments, amount_cents, fee_bp)
             VALUES (:tenant, :sale, :method, :installments, :amount, :fee)
         """), {"tenant": tenant_id, "sale": sale_id, "method": body.method, "installments": body.installments,
-               "amount": body.amount_cents, "fee": fees_of(repo)[body.method]})
+               "amount": body.amount_cents, "fee": fee})
         return sale_detail(repo, sale_id)
 
 
@@ -431,6 +446,19 @@ def close_sale(tenant_id: UUID, sale_id: UUID, database: Data, identity: Current
             raise HTTPException(409, "Inclua ao menos um item na comanda.")
         if current["due_cents"] != 0:
             raise HTTPException(409, "Os pagamentos precisam somar o total da comanda.")
+        used = _credit_used(current)
+        if used:
+            if not current["client_id"]:
+                raise HTTPException(409, "A comanda usa saldo do cliente, mas não tem cliente.")
+            lock_client(repo, current["client_id"])
+            if balance(repo, current["client_id"]) < used:
+                raise HTTPException(409, "O saldo do cliente mudou e não cobre mais o valor usado. Ajuste o pagamento.")
+            repo.connection.execute(text("""
+                INSERT INTO clinic_manager.client_credits (tenant_id, client_id, amount_cents, kind, sale_id, reason,
+                    created_by)
+                VALUES (:tenant, :client, :amount, 'comanda', :sale, 'Usado na comanda', :actor)
+            """), {"tenant": tenant_id, "client": current["client_id"], "amount": -used, "sale": sale_id,
+                   "actor": repo.actor})
         for item in current["items"]:
             if item["kind"] == "product":
                 take_stock(repo, item["product_id"], item["quantity"], "sale", sale_id=sale_id,
