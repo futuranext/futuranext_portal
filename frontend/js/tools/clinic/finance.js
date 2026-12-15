@@ -3,7 +3,7 @@ import {api, ApiError, resource} from '../../client.js';
 import {
   actionForm, button, checkField, definitionList, element, field, inputField, panel, runAction, select, statusMessage, UserMessage,
 } from '../../ui.js';
-import {invoicePanel, reportExtras} from './growth.js';
+import {invoicePanel} from './growth.js';
 import {activeOnly, badge, centsInput, dateLabel, formatPhone, hour, money, options, percent, shiftDate, table, toCents, today} from './common.js';
 
 export const methodLabel = {dinheiro: 'Dinheiro', pix: 'Pix', debito: 'Cartão de débito', credito: 'Cartão de crédito',
@@ -405,16 +405,10 @@ function reportPanel(report) {
     table(['Procedimento', 'Valor'], report.by_procedure.map((row) => [row.procedure, money(row.cents)]), 'Nenhum procedimento cobrado.'),
     element('h3', {}, 'Recebimentos por forma'),
     table(['Forma', 'Valor'], Object.entries(report.by_method).map(([key, value]) => [methodLabel[key], money(value)]), 'Nenhum recebimento.'),
-    element('h3', {}, 'Aniversariantes do mês'),
-    table(['Cliente', 'Celular', 'Aniversário'], report.birthdays.map((row) => [row.full_name, formatPhone(row.phone) || '—',
-      isoDay(row.birth_date).slice(0, 5)]), 'Nenhum aniversariante.'),
-    element('h3', {}, 'Clientes sem retorno há mais de 90 dias'),
-    table(['Cliente', 'Celular', 'Último atendimento'], report.inactive_clients.map((row) => [row.full_name, formatPhone(row.phone) || '—',
-      dateLabel(row.last_visit)]), 'Nenhum cliente inativo.'),
     element('h3', {}, 'Estoque para repor ou perto do vencimento'),
     table(['Produto', 'Saldo', 'Mínimo', 'Próx. validade'], [...new Map([...report.low_stock, ...report.expiring_stock].map((item) => [item.id, item])).values()]
       .map((item) => [item.name, String(item.stock), String(item.min_stock), isoDay(item.next_expiry)]), 'Nada a repor.'),
-    reportExtras(report));
+    element('p', {class: 'muted'}, 'Aniversariantes, clientes sem retorno, taxa de retorno, horários e origem dos clientes ficam em Clientes › Relacionamento.'));
 }
 
 export async function financeView(base, signal) {

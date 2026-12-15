@@ -93,5 +93,5 @@ Em Clientes › Cadastros repetidos aparecem clientes com o mesmo celular ou nom
 ## Nota fiscal (NFS-e)
 Em Configurações › Nota fiscal o administrador envia o certificado digital A1 (exige verificação em duas etapas) e preenche os parâmetros com a contabilidade; comece em produção restrita. Na comanda fechada, clique em "Emitir nota fiscal": entram só os serviços (procedimentos, pacotes e mensalidades), com o desconto rateado; produtos e vale-presente ficam fora. O tomador é o cliente da comanda (precisa de CPF no cadastro) ou outro CPF/CNPJ informado na hora. Se o Emissor Nacional não responder, clique de novo depois: a nota é consultada antes de reenviar. O XML fica disponível para baixar.
 
-## Relatórios de retorno, horários e origem
-Em Caixa e estoque › Financeiro, no fim do resultado do período: taxa de retorno (atendidos que voltaram ou já marcaram), mapa de calor com os horários mais procurados e a origem dos novos clientes ("como conheceu").
+## Relacionamento: aniversariantes, retorno, horários e origem
+Em Clientes › Relacionamento (também para a recepção, sem valores): aniversariantes do mês, clientes sem retorno há mais de 90 dias, taxa de retorno (atendidos que voltaram ou já marcaram), mapa de calor com os horários mais procurados e a origem dos novos clientes ("como conheceu").

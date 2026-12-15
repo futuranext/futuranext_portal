@@ -4,7 +4,7 @@ import {api, ApiError, resource} from '../../client.js';
 import {actionForm, button, checkField, element, field, inputField, panel, runAction, select, statusMessage, UserMessage} from '../../ui.js';
 import {certificatePanel} from '../fiscal.js';
 import {counterForm, download, settingsForm} from '../nfse.js';
-import {activeOnly, badge, centsInput, dateLabel, formatPhone, hour, money, options, percent, table, toCents} from './common.js';
+import {activeOnly, badge, centsInput, dateLabel, formatPhone, hour, money, options, percent, shiftMonth, table, toCents, today} from './common.js';
 
 const isoDay = (value) => (value ? dateLabel(`${value}T12:00:00Z`) : '—');
 const monthLabel = (value) => (value ? `${value.slice(5, 7)}/${value.slice(0, 4)}` : '—');
@@ -390,6 +390,35 @@ function heatmap(cells) {
       const level = total ? Math.max(1, Math.ceil((total / peak) * 5)) : 0;
       return element('td', {class: `heat-${level}`, title: `${day} ${value}h: ${total} atendimento(s)`}, total ? String(total) : '');
     }))))));
+}
+
+// Clientes › Relacionamento: aniversariantes, sem retorno, taxa de retorno, horários e origem (sem valores).
+export async function relationshipView(base, signal) {
+  const holder = element('div', {class: 'stack'});
+  const period = {from: `${today().slice(0, 8)}01`, to: null};
+  const refresh = async () => {
+    const to = period.to ?? shiftMonth(period.from, 1);
+    const data = await attempt(() => api(`${base}/client-insights?${new URLSearchParams({from: period.from, to})}`, {signal}),
+      {422: 'Escolha um período de 1 a 366 dias.'});
+    if (signal?.aborted) return;
+    const first = element('input', {type: 'date', value: period.from, 'aria-label': 'Início'});
+    const last = element('input', {type: 'date', value: to, 'aria-label': 'Fim (exclusivo)'});
+    const apply = button('Ver período', true);
+    apply.addEventListener('click', () => { period.from = first.value; period.to = last.value; void refresh(); });
+    const month = months[Number(period.from.slice(5, 7)) - 1];
+    holder.replaceChildren(
+      panel(`Aniversariantes de ${month.toLowerCase()}`,
+        table(['Cliente', 'Celular', 'Aniversário'], data.birthdays.map((row) => [row.full_name, formatPhone(row.phone) || '—',
+          isoDay(row.birth_date).slice(0, 5)]), 'Nenhum aniversariante neste mês.'),
+        element('p', {class: 'muted'}, 'Para mandar parabéns a todos de uma vez, use Marketing › Campanhas com o filtro "Aniversário no mês".')),
+      panel('Clientes sem retorno há mais de 90 dias',
+        table(['Cliente', 'Celular', 'Último atendimento'], data.inactive_clients.map((row) => [row.full_name, formatPhone(row.phone) || '—',
+          dateLabel(row.last_visit)]), 'Nenhum cliente sem retorno.')),
+      panel('Retorno, horários e origem no período',
+        element('div', {class: 'form-actions'}, first, element('span', {}, 'até'), last, apply), reportExtras(data)));
+  };
+  await refresh();
+  return holder;
 }
 
 export function reportExtras(report) {

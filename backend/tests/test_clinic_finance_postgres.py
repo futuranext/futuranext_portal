@@ -177,6 +177,9 @@ def test_sale_from_appointment_to_reports(finance: Clinic) -> None:
     assert sum(cell["total"] for cell in wide["heatmap"]) >= 1
     assert all(0 <= cell["weekday"] <= 6 and 0 <= cell["hour"] <= 23 for cell in wide["heatmap"])
     assert sum(row["clients"] for row in report["origins"]) >= 1
+    staff = call(finance, "GET", f"/client-insights?from={today - timedelta(days=30)}&to={today + timedelta(days=60)}",
+                 finance.dani)  # recepção vê relacionamento, sem valores
+    assert staff["heatmap"] == wide["heatmap"] and "gross_cents" not in staff
 
 
 def test_packages_are_charged_once_and_sessions_are_free(finance: Clinic) -> None:

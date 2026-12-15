@@ -9,7 +9,7 @@ import {budgetsView, templatesPanel} from './records.js';
 import {communicationsPanel, financeView, salesView, stockView} from './finance.js';
 import {attendanceView, whatsappView} from './whatsapp.js';
 import {importView} from './import.js';
-import {campaignsView, clubView, duplicatesView, fiscalView, giftCardsView, loyaltyView} from './growth.js';
+import {campaignsView, clubView, duplicatesView, fiscalView, giftCardsView, loyaltyView, relationshipView} from './growth.js';
 import {agendaRange, today} from './common.js';
 
 export async function renderClinicManager(target, {tenant, signal, canEdit}) {
@@ -26,7 +26,7 @@ export async function renderClinicManager(target, {tenant, signal, canEdit}) {
   // Navegação em dois níveis: grupos no alto e as seções do grupo logo abaixo.
   const groups = [
     ['Agenda', [['agenda', 'Agenda']]],
-    ['Clientes', [['clients', 'Clientes'], ['budgets', 'Orçamentos'], ...(canEdit ? [['duplicates', 'Cadastros repetidos']] : [])]],
+    ['Clientes', [['clients', 'Clientes'], ['budgets', 'Orçamentos'], ['relationship', 'Relacionamento'], ...(canEdit ? [['duplicates', 'Cadastros repetidos']] : [])]],
     ['Caixa e estoque', [['sales', 'Comandas e caixa'], ['stock', 'Estoque'], ...(canEdit ? [['finance', 'Financeiro']] : [])]],
     ['Marketing', [['club', 'Clube de assinatura'], ['gifts', 'Vale-presente'],
       ...(canEdit ? [['campaigns', 'Campanhas'], ['loyalty', 'Fidelidade (cashback)']] : [])]],
@@ -112,6 +112,7 @@ export async function renderClinicManager(target, {tenant, signal, canEdit}) {
     else if (selected === 'team') body = teamView(model, canEdit, save, canEdit ? await api(`${base}/members`, {signal}).catch(() => []) : []);
     else if (selected === 'structure') body = structureView(model, canEdit, save);
     else if (selected === 'import') body = await importView(base, signal);
+    else if (selected === 'relationship') body = await relationshipView(base, signal);
     else if (selected === 'duplicates') body = await duplicatesView(base, signal);
     else if (selected === 'club') body = await clubView(base, model, canEdit, signal);
     else if (selected === 'gifts') body = await giftCardsView(base, canEdit, signal);

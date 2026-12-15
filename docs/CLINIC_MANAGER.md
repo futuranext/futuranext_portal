@@ -101,7 +101,7 @@ Funções comuns no mercado de gestão de clínicas de estética, organizadas pe
 - Cashback (programa de fidelidade): percentual e valor mínimo em Marketing › Fidelidade; ao fechar a comanda, credita no saldo do cliente o percentual do que foi pago (sem contar saldo do cliente e vale-presente).
 - Campanhas segmentadas pelo WhatsApp (administrador): filtros combinados (fez/nunca fez procedimentos, dias desde o último atendimento, mínimo de atendimentos, aniversário, origem, pacote ativo, sem horário futuro), prévia, envio gradual (10 por rodada do atendente) só para clientes com WhatsApp autorizado e sem "SAIR"; cancelável.
 - Cadastros repetidos (administrador): grupos por celular ou nome; a junção (`clinic_manager.merge_clients`) move agenda, prontuário, comandas, pacotes, saldo, assinaturas e conversas para o cadastro mantido, completa dados em branco e inativa o repetido.
-- Relatórios: taxa de retorno, mapa de calor de horários (dia da semana × hora) e origem dos novos clientes.
+- Clientes › Relacionamento (`GET /client-insights`, recepção e administrador, sem valores): aniversariantes do mês do período, clientes sem retorno há 90 dias, taxa de retorno, mapa de calor de horários (dia da semana × hora) e origem dos novos clientes. O Financeiro fica só com dinheiro e estoque.
 
 ### Nota fiscal por comanda (implementada, `0033_clinic_invoices`)
 

@@ -615,6 +615,69 @@ def update_expense(tenant_id: UUID, expense_id: UUID, body: ExpenseInput, databa
             RETURNING {EXPENSE_FIELDS}""", id=expense_id, **values), "Despesa")
 
 
+def client_insights(repo: ClinicRepository, lower, upper, month: int | None = None) -> dict:
+    """Relacionamento com clientes (sem valores): aniversariantes, sem retorno, taxa de retorno, horários e origem."""
+    month = month or _today().month
+    birthdays = _rows(repo, """SELECT id, full_name, phone, birth_date FROM clinic_manager.clients
+        WHERE tenant_id = :tenant AND active AND extract(month FROM birth_date) = :month
+        ORDER BY extract(day FROM birth_date) LIMIT 200""", month=month)
+    inactive = _rows(repo, """
+        SELECT client.id, client.full_name, client.phone, max(item.starts_at) AS last_visit
+        FROM clinic_manager.clients client
+        JOIN clinic_manager.appointments item ON item.tenant_id = client.tenant_id AND item.client_id = client.id
+         AND item.status = 'completed'
+        WHERE client.tenant_id = :tenant AND client.active
+        GROUP BY client.id
+        HAVING max(item.starts_at) < now() - interval '90 days'
+           AND NOT bool_or(item.starts_at > now())
+        ORDER BY max(item.starts_at) LIMIT 200""")
+    # Retorno: dos clientes atendidos no período, quantos voltaram ou já têm novo horário depois.
+    returning = _row(repo, """
+        WITH served AS (
+            SELECT client_id, max(starts_at) AS last_in_period FROM clinic_manager.appointments
+            WHERE tenant_id = :tenant AND status = 'completed' AND starts_at >= :lower AND starts_at < :upper
+            GROUP BY client_id
+        )
+        SELECT count(*) AS served,
+               count(*) FILTER (WHERE EXISTS (
+                   SELECT FROM clinic_manager.appointments later WHERE later.tenant_id = :tenant
+                   AND later.client_id = served.client_id AND later.starts_at > served.last_in_period
+                   AND later.status IN ('scheduled', 'confirmed', 'checked_in', 'completed'))) AS came_back,
+               count(*) FILTER (WHERE NOT EXISTS (
+                   SELECT FROM clinic_manager.appointments earlier WHERE earlier.tenant_id = :tenant
+                   AND earlier.client_id = served.client_id AND earlier.status = 'completed'
+                   AND earlier.starts_at < :lower)) AS first_timers
+        FROM served""", lower=lower, upper=upper)
+    # Mapa de calor: atendimentos (não cancelados) por dia da semana (0 = segunda) e hora local.
+    heatmap = _rows(repo, """
+        SELECT (extract(isodow FROM starts_at AT TIME ZONE 'America/Sao_Paulo')::int - 1) AS weekday,
+               extract(hour FROM starts_at AT TIME ZONE 'America/Sao_Paulo')::int AS hour, count(*) AS total
+        FROM clinic_manager.appointments
+        WHERE tenant_id = :tenant AND kind = 'appointment' AND status <> 'cancelled'
+          AND starts_at >= :lower AND starts_at < :upper
+        GROUP BY 1, 2 ORDER BY 1, 2""", lower=lower, upper=upper)
+    origins = _rows(repo, """
+        SELECT coalesce(nullif(btrim(referral_source), ''), 'Não informado') AS source, count(*) AS clients
+        FROM clinic_manager.clients WHERE tenant_id = :tenant AND created_at >= :lower AND created_at < :upper
+        GROUP BY 1 ORDER BY 2 DESC LIMIT 30""", lower=lower, upper=upper)
+    return {"birthdays": birthdays, "inactive_clients": inactive,
+            "returning": {**returning, "rate": round(returning["came_back"] / returning["served"], 4)
+                          if returning["served"] else 0},
+            "heatmap": heatmap, "origins": origins}
+
+
+@router.get("/client-insights")
+def get_client_insights(tenant_id: UUID, database: Data, identity: CurrentUser,
+                        start: Annotated[date | None, Query(alias="from")] = None,
+                        end: Annotated[date | None, Query(alias="to")] = None) -> dict:
+    first = start or _today().replace(day=1)
+    last = end or (first + timedelta(days=32)).replace(day=1)
+    if last <= first or (last - first).days > 366:
+        raise HTTPException(422, "Escolha um período de 1 a 366 dias.")
+    with clinic(database, identity, tenant_id) as repo:
+        return client_insights(repo, *_bounds(first, last), month=first.month)
+
+
 # --- Relatórios (administrador) ------------------------------------------------------------------
 
 @router.get("/reports")
@@ -661,49 +724,7 @@ def reports(tenant_id: UUID, database: Data, identity: CurrentUser,
                    count(*) AS total
             FROM clinic_manager.appointments WHERE tenant_id = :tenant AND kind = 'appointment'
               AND starts_at >= :lower AND starts_at < :upper""", lower=lower, upper=upper)
-        month = _today().month
-        birthdays = _rows(repo, """SELECT id, full_name, phone, birth_date FROM clinic_manager.clients
-            WHERE tenant_id = :tenant AND active AND extract(month FROM birth_date) = :month
-            ORDER BY extract(day FROM birth_date) LIMIT 200""", month=month)
-        inactive = _rows(repo, """
-            SELECT client.id, client.full_name, client.phone, max(item.starts_at) AS last_visit
-            FROM clinic_manager.clients client
-            JOIN clinic_manager.appointments item ON item.tenant_id = client.tenant_id AND item.client_id = client.id
-             AND item.status = 'completed'
-            WHERE client.tenant_id = :tenant AND client.active
-            GROUP BY client.id
-            HAVING max(item.starts_at) < now() - interval '90 days'
-               AND NOT bool_or(item.starts_at > now())
-            ORDER BY max(item.starts_at) LIMIT 200""")
-        # Retorno: dos clientes atendidos no período, quantos voltaram ou já têm novo horário depois.
-        returning = _row(repo, """
-            WITH served AS (
-                SELECT client_id, max(starts_at) AS last_in_period FROM clinic_manager.appointments
-                WHERE tenant_id = :tenant AND status = 'completed' AND starts_at >= :lower AND starts_at < :upper
-                GROUP BY client_id
-            )
-            SELECT count(*) AS served,
-                   count(*) FILTER (WHERE EXISTS (
-                       SELECT FROM clinic_manager.appointments later WHERE later.tenant_id = :tenant
-                       AND later.client_id = served.client_id AND later.starts_at > served.last_in_period
-                       AND later.status IN ('scheduled', 'confirmed', 'checked_in', 'completed'))) AS came_back,
-                   count(*) FILTER (WHERE NOT EXISTS (
-                       SELECT FROM clinic_manager.appointments earlier WHERE earlier.tenant_id = :tenant
-                       AND earlier.client_id = served.client_id AND earlier.status = 'completed'
-                       AND earlier.starts_at < :lower)) AS first_timers
-            FROM served""", lower=lower, upper=upper)
-        # Mapa de calor: atendimentos (não cancelados) por dia da semana (0 = segunda) e hora local.
-        heatmap = _rows(repo, """
-            SELECT (extract(isodow FROM starts_at AT TIME ZONE 'America/Sao_Paulo')::int - 1) AS weekday,
-                   extract(hour FROM starts_at AT TIME ZONE 'America/Sao_Paulo')::int AS hour, count(*) AS total
-            FROM clinic_manager.appointments
-            WHERE tenant_id = :tenant AND kind = 'appointment' AND status <> 'cancelled'
-              AND starts_at >= :lower AND starts_at < :upper
-            GROUP BY 1, 2 ORDER BY 1, 2""", lower=lower, upper=upper)
-        origins = _rows(repo, """
-            SELECT coalesce(nullif(btrim(referral_source), ''), 'Não informado') AS source, count(*) AS clients
-            FROM clinic_manager.clients WHERE tenant_id = :tenant AND created_at >= :lower AND created_at < :upper
-            GROUP BY 1 ORDER BY 2 DESC LIMIT 30""", lower=lower, upper=upper)
+        insights = client_insights(repo, lower, upper)
         net = gross - discounts - fees
         commission_total = sum(entry["commission_cents"] for entry in by_professional.values())
         stock = products_of(repo)
@@ -718,10 +739,7 @@ def reports(tenant_id: UUID, database: Data, identity: CurrentUser,
             "by_professional": sorted(by_professional.values(), key=lambda row: -row["base_cents"]),
             "agenda": agenda,
             "no_show_rate": round(agenda["no_show"] / agenda["total"], 4) if agenda["total"] else 0,
-            "birthdays": birthdays, "inactive_clients": inactive,
-            "returning": {**returning, "rate": round(returning["came_back"] / returning["served"], 4)
-                          if returning["served"] else 0},
-            "heatmap": heatmap, "origins": origins,
+            **insights,
             "low_stock": [item for item in stock if item["low_stock"]],
             "expiring_stock": [item for item in stock if item["expiring"]],
         }
