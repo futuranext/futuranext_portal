@@ -66,9 +66,18 @@ class SaleItemInput(Strict):
     professional_id: UUID | None = None
     quantity: int = Field(1, ge=1, le=1000)
     unit_price_cents: int | None = Field(None, ge=0, le=999_999_999)
+    # Pré-venda: quantas das sessões ficam pagas para depois. Baixa: sessão já paga (pacote ou pré-venda).
+    prepaid_sessions: int = Field(0, ge=0, le=60)
+    session_package_id: UUID | None = None
 
     @model_validator(mode="after")
     def target(self):
+        if (self.prepaid_sessions or self.session_package_id) and self.kind != "procedure":
+            raise ValueError("Pré-venda e sessão já paga valem só para procedimentos.")
+        if self.prepaid_sessions > self.quantity:
+            raise ValueError("As sessões para depois não podem passar da quantidade.")
+        if self.prepaid_sessions and self.session_package_id:
+            raise ValueError("Escolha pré-venda ou sessão já paga, não as duas.")
         wanted = {"procedure": self.procedure_id, "product": self.product_id, "package": self.package_id}
         if wanted[self.kind] is None or sum(value is not None for value in wanted.values()) != 1:
             raise ValueError("Informe só o item do tipo escolhido.")

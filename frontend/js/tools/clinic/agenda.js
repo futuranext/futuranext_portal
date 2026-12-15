@@ -7,8 +7,8 @@ import {
 } from '../../ui.js';
 import {clientBody, clientFields} from './clients.js';
 import {
-  activeOnly, badge, byId, formatPhone, hour, local, longDay, money, nextActions, options, requestId, shiftDate,
-  statusLabel, today,
+  activeOnly, agendaRange, badge, byId, formatPhone, hour, local, longDay, mondayOf, money, monthStart, nextActions, options,
+  requestId, shiftDate, shiftMonth, statusLabel, today, weekdayOf,
 } from './common.js';
 
 const tone = {scheduled: '', confirmed: 'ok', checked_in: 'info', completed: 'ok', cancelled: 'off', no_show: 'warn', blocked: 'off'};
@@ -79,18 +79,158 @@ function entryCard(item, model, view, save) {
     status);
 }
 
+const shortDay = new Intl.DateTimeFormat('pt-BR', {timeZone: 'UTC', weekday: 'short', day: '2-digit', month: '2-digit'});
+const monthName = new Intl.DateTimeFormat('pt-BR', {timeZone: 'UTC', month: 'long', year: 'numeric'});
+const minutes = (text) => Number(text.slice(0, 2)) * 60 + Number(text.slice(3, 5));
+const PX = 1.3; // pixels por minuto na grade do dia
+
+// Painel lateral com os detalhes e as ações do atendimento.
+function openDrawer(item, model, view, save) {
+  document.querySelector('.clinic-drawer')?.remove();
+  const close = element('button', {type: 'button', class: 'button secondary clinic-drawer-close', 'aria-label': 'Fechar detalhes'}, 'Fechar');
+  const drawer = element('aside', {class: 'clinic-drawer', role: 'dialog', 'aria-label': 'Detalhes do atendimento'},
+    element('div', {class: 'clinic-drawer-top'}, element('h3', {}, item.kind === 'block' ? 'Bloqueio' : (item.client_name ?? 'Atendimento')), close),
+    entryCard(item, model, view, save));
+  const dismiss = () => { drawer.remove(); document.removeEventListener('keydown', onKey); };
+  const onKey = (event) => { if (event.key === 'Escape') dismiss(); };
+  close.addEventListener('click', dismiss);
+  document.addEventListener('keydown', onKey);
+  document.querySelector('.clinic-manager')?.append(drawer);
+  close.focus();
+}
+
+function chip(item, model, view, save, extra = {}) {
+  const label = item.kind === 'block' ? item.label : `${item.client_name ?? 'Cliente'} · ${item.label}`;
+  const control = element('button', {type: 'button', class: `clinic-chip ${item.status}${item.fit_in ? ' fit' : ''}`,
+    title: `${hour(item.starts_at)}–${hour(item.ends_at)} · ${label} · ${statusLabel[item.status] ?? ''}`, ...extra},
+  element('strong', {}, hour(item.starts_at)), element('span', {}, label));
+  control.addEventListener('click', () => openDrawer(item, model, view, save));
+  return control;
+}
+
+// Distribui atendimentos que se sobrepõem lado a lado (encaixes simultâneos).
+function lanes(items) {
+  const sorted = [...items].sort((a, b) => a.starts_at.localeCompare(b.starts_at));
+  const placed = [];
+  let cluster = [];
+  let clusterEnd = '';
+  const flush = () => {
+    const ends = [];
+    for (const item of cluster) {
+      let lane = ends.findIndex((end) => end <= item.starts_at);
+      if (lane < 0) { lane = ends.length; ends.push(''); }
+      ends[lane] = item.ends_at;
+      placed.push({item, lane});
+    }
+    for (const entry of placed.slice(placed.length - cluster.length)) entry.of = ends.length;
+    cluster = [];
+  };
+  for (const item of sorted) {
+    if (cluster.length && item.starts_at >= clusterEnd) { flush(); clusterEnd = ''; }
+    cluster.push(item);
+    if (item.ends_at > clusterEnd) clusterEnd = item.ends_at;
+  }
+  if (cluster.length) flush();
+  return placed;
+}
+
+function dayGrid(model, view, save, entries) {
+  const weekday = weekdayOf(view.day);
+  const people = view.professional ? model.professionals.filter((item) => item.id === view.professional) : activeOnly(model.professionals);
+  const hours = model.hours.filter((row) => row.active && row.weekday === weekday && people.some((person) => person.id === row.professional_id));
+  const times = [...hours.flatMap((row) => [minutes(row.opens_at), minutes(row.closes_at)]),
+    ...entries.flatMap((item) => [minutes(hour(item.starts_at)), minutes(hour(item.ends_at)) || 24 * 60])];
+  const first = Math.max(0, Math.floor(Math.min(8 * 60, ...times) / 60) * 60);
+  const last = Math.min(24 * 60, Math.ceil(Math.max(19 * 60, ...times) / 60) * 60);
+  const height = (last - first) * PX;
+  const top = (text) => (minutes(text) - first) * PX;
+
+  const ruler = element('div', {class: 'clinic-ruler', style: `height:${height}px`, 'aria-hidden': 'true'});
+  for (let at = first; at < last; at += 60) {
+    ruler.append(element('span', {style: `top:${(at - first) * PX}px`}, `${String(at / 60).padStart(2, '0')}:00`));
+  }
+  const column = (title, mine, open) => {
+    const body = element('div', {class: 'clinic-track', style: `height:${height}px`});
+    for (const row of open) {
+      body.append(element('i', {class: 'clinic-open', style: `top:${top(row.opens_at)}px;height:${(minutes(row.closes_at) - minutes(row.opens_at)) * PX}px`}));
+    }
+    for (let at = first; at < last; at += 60) body.append(element('i', {class: 'clinic-hourline', style: `top:${(at - first) * PX}px`}));
+    if (view.day === today()) {
+      const now = local(new Date()).slice(11);
+      if (minutes(now) >= first && minutes(now) <= last) body.append(element('i', {class: 'clinic-now', style: `top:${top(now)}px`}));
+    }
+    for (const {item, lane, of} of lanes(mine)) {
+      const start = hour(item.starts_at);
+      const end = local(item.ends_at).slice(0, 10) > view.day ? '24:00' : hour(item.ends_at);
+      const size = Math.max((minutes(end) - minutes(start)) * PX, 26);
+      body.append(chip(item, model, view, save, {style: `top:${top(start)}px;height:${size}px;left:calc(${(lane / of) * 100}% + 2px);width:calc(${100 / of}% - 4px)`}));
+    }
+    return element('section', {class: 'clinic-daycol'}, element('h3', {}, title), body);
+  };
+  const columns = people.map((person) => column(person.name, entries.filter((item) => item.professional_id === person.id),
+    hours.filter((row) => row.professional_id === person.id)));
+  const others = entries.filter((item) => !item.professional_id);
+  if (others.length) columns.push(column('Salas e equipamentos', others, []));
+  return element('div', {class: 'clinic-daygrid'}, element('div', {class: 'clinic-daycol clinic-rulercol'}, element('h3', {}, ''), ruler), ...columns);
+}
+
+function weekGrid(model, view, save, visible, go) {
+  const monday = mondayOf(view.day);
+  return element('div', {class: 'clinic-week'}, Array.from({length: 7}, (_, index) => {
+    const day = shiftDate(monday, index);
+    const mine = visible(day).sort((a, b) => a.starts_at.localeCompare(b.starts_at));
+    const open = element('button', {type: 'button', class: 'clinic-week-day'}, shortDay.format(new Date(`${day}T00:00:00Z`)));
+    open.addEventListener('click', () => { view.mode = 'day'; void go(day); });
+    return element('section', {class: `clinic-week-col${day === today() ? ' today' : ''}`}, open,
+      element('span', {class: 'muted'}, `${mine.filter((item) => item.kind === 'appointment').length} atend.`),
+      mine.length ? mine.map((item) => chip(item, model, view, save)) : element('p', {class: 'muted'}, 'Livre'));
+  }));
+}
+
+function monthGrid(view, visible, go) {
+  const first = monthStart(view.day);
+  const start = mondayOf(first);
+  const month = first.slice(0, 7);
+  const head = ['Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb', 'Dom'].map((name) => element('span', {class: 'clinic-month-head'}, name));
+  const cells = [];
+  const stop = shiftDate(mondayOf(shiftDate(shiftMonth(first, 1), -1)), 7);
+  for (let day = start; day < stop; day = shiftDate(day, 1)) {
+    const inside = day.slice(0, 7) === month;
+    const mine = inside ? visible(day).filter((item) => item.kind === 'appointment') : [];
+    const cell = element('button', {type: 'button', class: `clinic-month-cell${inside ? '' : ' out'}${day === today() ? ' today' : ''}`,
+      'aria-label': `${day.slice(8)}: ${mine.length} atendimento(s)`, disabled: !inside},
+    element('strong', {}, String(Number(day.slice(8)))),
+    mine.length ? element('span', {class: 'clinic-month-count'}, `${mine.length} atend.`) : null,
+    mine.length ? element('small', {class: 'muted'}, money(mine.reduce((sum, item) => sum + (item.price_cents ?? 0), 0))) : null);
+    if (inside) cell.addEventListener('click', () => { view.mode = 'day'; void go(day); });
+    cells.push(cell);
+  }
+  return element('div', {class: 'clinic-month'}, ...head, ...cells);
+}
+
 function dayBoard(model, view, save, redraw, load) {
-  const previous = button('Dia anterior', true);
-  const next = button('Próximo dia', true);
-  const todayButton = button('Hoje', true);
-  const refresh = button('Atualizar', true);
+  const mode = view.mode ?? 'day';
+  const step = (direction) => (mode === 'month' ? shiftMonth(view.day, direction) : shiftDate(view.day, direction * (mode === 'week' ? 7 : 1)));
   const go = async (day) => {
     view.day = day;
-    if (day < model.range_start || day >= model.range_end) await load(day);
+    const need = agendaRange(day, view.mode);
+    if (need.from < model.range_start || need.to > model.range_end) await load(day);
     else redraw();
   };
-  previous.addEventListener('click', () => void go(shiftDate(view.day, -1)));
-  next.addEventListener('click', () => void go(shiftDate(view.day, 1)));
+  const modes = element('div', {class: 'clinic-segmented', role: 'group', 'aria-label': 'Visão da agenda'},
+    ...[['day', 'Dia'], ['week', 'Semana'], ['month', 'Mês']].map(([key, label]) => {
+      const control = element('button', {type: 'button', 'aria-pressed': String(mode === key)}, label);
+      control.addEventListener('click', () => { view.mode = key; void go(view.day); });
+      return control;
+    }));
+  const previous = button('‹', true);
+  previous.setAttribute('aria-label', 'Anterior');
+  const next = button('›', true);
+  next.setAttribute('aria-label', 'Próximo');
+  const todayButton = button('Hoje', true);
+  const refresh = button('Atualizar', true);
+  previous.addEventListener('click', () => void go(step(-1)));
+  next.addEventListener('click', () => void go(step(1)));
   todayButton.addEventListener('click', () => void go(today()));
   refresh.addEventListener('click', () => void load(view.day));
   const filter = select([['', 'Todos os profissionais'], ...options(activeOnly(model.professionals))], {'aria-label': 'Profissional'}, view.professional);
@@ -98,25 +238,31 @@ function dayBoard(model, view, save, redraw, load) {
   const hideCancelled = element('input', {type: 'checkbox', checked: view.hideCancelled});
   hideCancelled.addEventListener('change', () => { view.hideCancelled = hideCancelled.checked; redraw(); });
 
-  const entries = entriesOf(model, view.day, view.professional)
-    .filter((item) => !(view.hideCancelled && item.status === 'cancelled'));
-  const columns = (view.professional ? model.professionals.filter((item) => item.id === view.professional) : activeOnly(model.professionals))
-    .map((person) => {
-      const mine = entries.filter((item) => item.professional_id === person.id);
-      return element('section', {class: 'clinic-column'}, element('h3', {}, person.name),
-        mine.length ? mine.map((item) => entryCard(item, model, view, save)) : element('p', {class: 'muted'}, 'Livre.'));
-    });
-  const others = entries.filter((item) => !item.professional_id);
-  if (others.length) {
-    columns.push(element('section', {class: 'clinic-column'}, element('h3', {}, 'Salas e equipamentos'),
-      others.map((item) => entryCard(item, model, view, save))));
+  const visible = (day) => entriesOf(model, day, view.professional).filter((item) => !(view.hideCancelled && item.status === 'cancelled'));
+  let title;
+  let body;
+  let scope;
+  if (mode === 'month') {
+    title = monthName.format(new Date(`${monthStart(view.day)}T00:00:00Z`));
+    body = monthGrid(view, visible, go);
+    scope = Array.from({length: 31}, (_, index) => shiftDate(monthStart(view.day), index)).filter((day) => day.startsWith(view.day.slice(0, 7)));
+  } else if (mode === 'week') {
+    const monday = mondayOf(view.day);
+    title = `Semana de ${shortDay.format(new Date(`${monday}T00:00:00Z`))} a ${shortDay.format(new Date(`${shiftDate(monday, 6)}T00:00:00Z`))}`;
+    body = weekGrid(model, view, save, visible, go);
+    scope = Array.from({length: 7}, (_, index) => shiftDate(monday, index));
+  } else {
+    title = longDay.format(new Date(`${view.day}T00:00:00Z`));
+    body = dayGrid(model, view, save, visible(view.day));
+    scope = [view.day];
   }
-  const totals = entries.filter((item) => item.kind === 'appointment' && item.status !== 'cancelled');
-  return panel(longDay.format(new Date(`${view.day}T00:00:00Z`)),
-    element('div', {class: 'form-actions'}, previous, todayButton, next, refresh, filter,
+  const totals = scope.flatMap(visible).filter((item) => item.kind === 'appointment' && item.status !== 'cancelled');
+  return panel(title,
+    element('div', {class: 'clinic-toolbar'}, modes, element('span', {class: 'clinic-inline'}, previous, todayButton, next), refresh, filter,
       element('label', {class: 'check'}, hideCancelled, 'Ocultar cancelados')),
-    element('p', {class: 'muted'}, `${totals.length} atendimento(s) · ${money(totals.reduce((sum, item) => sum + item.price_cents, 0))} previstos`),
-    model.professionals.length ? element('div', {class: 'clinic-board'}, columns)
+    element('p', {class: 'muted'}, `${totals.length} atendimento(s) · ${money(totals.reduce((sum, item) => sum + item.price_cents, 0))} previstos`
+      + (mode === 'day' ? ' · clique num atendimento para ver detalhes e ações' : ' · clique no dia para abrir')),
+    model.professionals.length ? body
       : element('p', {class: 'muted'}, 'Cadastre profissionais, procedimentos e expediente na aba Equipe para começar.'));
 }
 
@@ -135,15 +281,16 @@ function bookingPanel(base, model, view, signal, save) {
   const slots = element('div', {class: 'clinic-slots', role: 'group', 'aria-label': 'Horários livres'});
   const notes = element('input', {type: 'text', maxlength: 1000, placeholder: 'Observação para a equipe (opcional)', 'aria-label': 'Observação'});
   const packageChoice = select([['', 'Sem pacote (valor do procedimento)']], {'aria-label': 'Pacote'});
-  const packageField = field('Usar sessão de pacote', packageChoice);
+  const packageField = field('Usar sessão já paga (pacote ou pré-venda)', packageChoice);
   packageField.hidden = true;
   let clientPackages = [];
   function packageOptions() {
     const usable = clientPackages.filter((item) => item.status === 'active' && item.sessions_left > 0 && item.procedure_id === procedure.value);
     packageChoice.replaceChildren(...[['', 'Sem pacote (valor do procedimento)'],
-      ...usable.map((item) => [item.id, `${item.procedure} · ${item.sessions_left} sessão(ões) livre(s)`])].map(([value, name]) => element('option', {value}, name)));
+      ...usable.map((item) => [item.id, `${item.sale_id ? 'Pré-venda' : 'Pacote'} · ${item.procedure} · ${item.sessions_left} sessão(ões) livre(s)`])].map(([value, name]) => element('option', {value}, name)));
     packageField.hidden = !usable.length;
-    if (usable.length === 1) packageChoice.value = usable[0].id;
+    // Sessão já paga (pacote ou pré-venda): já vem escolhida a que vence primeiro.
+    if (usable.length) packageChoice.value = [...usable].sort((a, b) => (a.expires_on ?? '9999').localeCompare(b.expires_on ?? '9999'))[0].id;
   }
   clientSelect.addEventListener('change', async () => {
     clientPackages = clientSelect.value ? await api(`${base}/clients/${resource(clientSelect.value)}/packages`, {signal}).catch(() => []) : [];
@@ -233,6 +380,7 @@ function blockPanel(model, view, save) {
 }
 
 export function agendaView(base, model, view, signal, save, redraw, load) {
+  document.querySelector('.clinic-drawer')?.remove();
   return element('div', {class: 'stack'},
     bookingPanel(base, model, view, signal, save),
     dayBoard(model, view, save, redraw, load),

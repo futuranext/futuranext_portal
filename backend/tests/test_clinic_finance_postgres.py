@@ -196,3 +196,47 @@ def test_sales_are_isolated_from_other_companies(finance: Clinic) -> None:
     call(finance, "GET", "/sales", finance.outsider, status=404)
     response = finance.client.get(f"{finance.path(platform.tenant_a)}/sales", headers=finance.who(finance.carol))
     assert response.status_code in (403, 404)
+
+
+def test_presale_keeps_sessions_and_the_next_visit_uses_them(finance: Clinic) -> None:
+    """Pedido da LK: comprou 2 limpezas, fez 1 hoje; a outra fica paga e é baixada na próxima vez."""
+    team = setup_team(finance)
+    client, procedure = team["client"]["id"], team["procedure"]["id"]
+    sale = call(finance, "POST", "/sales", finance.dani, {"client_id": client}, 201)
+    path = f"/sales/{sale['id']}"
+    call(finance, "POST", f"{path}/items", finance.dani, {"kind": "procedure", "procedure_id": procedure,
+                                                         "quantity": 2, "prepaid_sessions": 3}, 422)
+    sale = call(finance, "POST", f"{path}/items", finance.dani, {"kind": "procedure", "procedure_id": procedure,
+                                                                "quantity": 2, "prepaid_sessions": 1}, 201)
+    assert sale["total_cents"] == 36000 and sale["items"][0]["prepaid_sessions"] == 1
+    assert call(finance, "GET", f"/clients/{client}/packages", finance.dani) == []  # só ao fechar
+    call(finance, "POST", f"{path}/payments", finance.dani, {"method": "pix", "amount_cents": 36000}, 201)
+    call(finance, "POST", f"{path}/close", finance.dani)
+    [credit] = call(finance, "GET", f"/clients/{client}/packages", finance.dani)
+    assert (credit["sessions_total"], credit["sessions_left"], credit["price_cents"]) == (1, 1, 18000)
+    assert credit["sale_id"] == sale["id"]
+
+    # Pré-venda não pode ser cobrada de novo como pacote.
+    other = call(finance, "POST", "/sales", finance.dani, {"client_id": client}, 201)
+    call(finance, "POST", f"/sales/{other['id']}/items", finance.dani, {"kind": "package", "package_id": credit["id"]}, 409)
+
+    # Próxima visita pela agenda: a comanda do atendimento já baixa a sessão paga, com valor zero.
+    visit = book(finance, team, "10:00")
+    assert visit.status_code == 201, visit.text
+    detail = call(finance, "POST", "/sales", finance.dani, {"appointment_id": visit.json()["id"]}, 201)
+    [item] = detail["items"]
+    assert item["session_package_id"] == credit["id"] and item["unit_price_cents"] == 0 and detail["total_cents"] == 0
+    [credit] = call(finance, "GET", f"/clients/{client}/packages", finance.dani)
+    assert credit["sessions_left"] == 0
+    # Sem sessões livres, a baixa manual é recusada; cancelar a comanda devolve a sessão.
+    call(finance, "POST", f"/sales/{other['id']}/items", finance.dani, {"kind": "procedure", "procedure_id": procedure,
+                                                                        "session_package_id": credit["id"]}, 409)
+    call(finance, "POST", f"/sales/{detail['id']}/cancel", finance.dani)
+    assert call(finance, "GET", f"/clients/{client}/packages", finance.dani)[0]["sessions_left"] == 1
+    used = call(finance, "POST", f"/sales/{other['id']}/items", finance.dani, {
+        "kind": "procedure", "procedure_id": procedure, "session_package_id": credit["id"]}, 201)
+    assert used["total_cents"] == 0 and "sessão já paga" in used["items"][0]["description"]
+    # Sem cliente na comanda não há pré-venda.
+    loose = call(finance, "POST", "/sales", finance.dani, {"client_id": None}, 201)
+    call(finance, "POST", f"/sales/{loose['id']}/items", finance.dani, {"kind": "procedure", "procedure_id": procedure,
+                                                                        "quantity": 2, "prepaid_sessions": 1}, 422)

@@ -1,7 +1,7 @@
 // Clinic Manager: tela principal da ferramenta `clinica`. Independente do Barber Manager
 // (não usa tools/agenda.js nem as rotas /agenda).
 import {api, ApiError, resource} from '../../client.js';
-import {button, element, focusHeading, notice, statusMessage, UserMessage} from '../../ui.js';
+import {element, focusHeading, notice, statusMessage, UserMessage} from '../../ui.js';
 import {agendaView} from './agenda.js';
 import {proceduresView, settingsView, structureView, teamView} from './catalog.js';
 import {clientsView} from './clients.js';
@@ -9,12 +9,12 @@ import {budgetsView, templatesPanel} from './records.js';
 import {communicationsPanel, financeView, salesView, stockView} from './finance.js';
 import {attendanceView, whatsappView} from './whatsapp.js';
 import {importView} from './import.js';
-import {shiftDate, today} from './common.js';
+import {agendaRange, today} from './common.js';
 
 export async function renderClinicManager(target, {tenant, signal, canEdit}) {
   const base = `/tenants/${resource(tenant.id)}/clinic`;
-  const view = {day: today(), professional: '', hideCancelled: true};
-  const rangeFor = (day) => ({from: shiftDate(day, -3), to: shiftDate(day, 11)});
+  const view = {day: today(), mode: 'day', professional: '', hideCancelled: true};
+  const rangeFor = (day) => agendaRange(day, view.mode);
   let model = await api(`${base}?${new URLSearchParams(rangeFor(view.day))}`, {signal});
   if (signal?.aborted) return;
 
@@ -22,21 +22,44 @@ export async function renderClinicManager(target, {tenant, signal, canEdit}) {
   let selected = location.hash.startsWith('#aceite=') ? 'whatsapp' : 'agenda';
   const content = element('div', {class: 'stack'});
   const feedback = statusMessage();
-  const tabs = [['agenda', 'Agenda'], ['attendance', 'Atendimentos'], ['sales', 'Comandas e caixa'], ['clients', 'Clientes'], ['budgets', 'Orçamentos'], ['stock', 'Estoque'],
-    ...(canEdit ? [['finance', 'Financeiro']] : []), ['procedures', 'Procedimentos'], ['team', 'Equipe e expediente'],
-    ['structure', 'Salas e equipamentos'], ['whatsapp', 'WhatsApp'], ['settings', 'Configurações'],
-    ...(canEdit ? [['import', 'Importar dados']] : [])];
-  const navigation = element('nav', {class: 'form-actions clinic-tabs', 'aria-label': 'Seções do Clinic Manager'});
-  const controls = new Map(tabs.map(([key, label]) => {
-    const tab = button(label, true);
-    tab.addEventListener('click', () => {
-      selected = key;
-      feedback.textContent = '';
-      void draw().then(() => focusHeading(content));
-    });
-    navigation.append(tab);
-    return [key, tab];
+  // Navegação em dois níveis: grupos no alto e as seções do grupo logo abaixo.
+  const groups = [
+    ['Agenda', [['agenda', 'Agenda']]],
+    ['Clientes', [['clients', 'Clientes'], ['budgets', 'Orçamentos']]],
+    ['Caixa e estoque', [['sales', 'Comandas e caixa'], ['stock', 'Estoque'], ...(canEdit ? [['finance', 'Financeiro']] : [])]],
+    ['WhatsApp', [['attendance', 'Conversas'], ['whatsapp', 'Conexão e atendente']]],
+    ['Cadastros', [['procedures', 'Procedimentos'], ['team', 'Equipe e expediente'], ['structure', 'Salas e equipamentos']]],
+    ['Configurações', [['settings', 'Configurações'], ...(canEdit ? [['import', 'Importar dados']] : [])]],
+  ];
+  const groupOf = new Map(groups.flatMap(([name, items]) => items.map(([key]) => [key, name])));
+  const remembered = new Map(groups.map(([name, items]) => [name, items[0][0]]));
+  const navigation = element('nav', {class: 'clinic-nav', 'aria-label': 'Seções do Clinic Manager'});
+  const primary = element('div', {class: 'clinic-nav-groups'});
+  const secondary = element('div', {class: 'clinic-nav-sections'});
+  navigation.append(primary, secondary);
+  const go = (key) => {
+    selected = key;
+    remembered.set(groupOf.get(key), key);
+    feedback.textContent = '';
+    void draw().then(() => focusHeading(content));
+  };
+  const groupButtons = new Map(groups.map(([name]) => {
+    const control = element('button', {type: 'button', class: 'clinic-nav-group'}, name);
+    control.addEventListener('click', () => go(remembered.get(name)));
+    primary.append(control);
+    return [name, control];
   }));
+  function drawNavigation() {
+    const current = groupOf.get(selected);
+    for (const [name, control] of groupButtons) control.setAttribute('aria-current', name === current ? 'true' : 'false');
+    const items = groups.find(([name]) => name === current)[1];
+    secondary.hidden = items.length < 2;
+    secondary.replaceChildren(...items.map(([key, label]) => {
+      const control = element('button', {type: 'button', class: 'clinic-nav-section', 'aria-current': key === selected ? 'page' : 'false'}, label);
+      control.addEventListener('click', () => go(key));
+      return control;
+    }));
+  }
 
   async function load(day = view.day) {
     const next = await api(`${base}?${new URLSearchParams(rangeFor(day))}`, {signal});
@@ -71,7 +94,7 @@ export async function renderClinicManager(target, {tenant, signal, canEdit}) {
   };
 
   async function draw() {
-    for (const [key, control] of controls) control.setAttribute('aria-current', key === selected ? 'page' : 'false');
+    drawNavigation();
     const redraw = () => void draw();
     let body;
     if (selected === 'agenda') body = agendaView(base, model, view, signal, save, redraw, load);

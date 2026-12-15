@@ -66,3 +66,11 @@ Na ficha do cliente, aba "Saldo", aparece o saldo atual e os lançamentos. O adm
 ## Encaixe e atendimentos no mesmo horário
 
 Em Agenda, "Encaixe (fora do expediente ou no mesmo horário)" permite marcar um atendimento fora do expediente ou no mesmo horário de outro do mesmo profissional. Só a equipe faz encaixes: o atendente do WhatsApp agenda apenas em horários livres e nunca sobre um encaixe. Sala e equipamento não podem ser usados por dois atendimentos ao mesmo tempo.
+
+## Pré-venda de sessões (sessões pagas para depois)
+
+Quando o cliente compra mais sessões do que faz no dia (ex.: comprou 2 limpezas de pele e fez 1), inclua o procedimento na comanda com quantidade 2 e preencha "das quais para depois (pré-venda)" com 1. Ao fechar a comanda, a sessão fica como crédito do cliente (ficha do cliente, aba Pacotes, marcada "Pré-venda"). Na próxima vez, ao agendar ou ao lançar o procedimento na comanda, a sessão já paga é usada automaticamente, com valor zero. Para cobrar normalmente, desmarque "usar sessão já paga".
+
+## Navegação e agenda
+
+O menu tem grupos no alto (Agenda, Clientes, Caixa e estoque, WhatsApp, Cadastros, Configurações) e as seções do grupo logo abaixo. A agenda tem visão de Dia, Semana e Mês: no dia, cada profissional é uma coluna com o expediente em branco; atendimentos no mesmo horário (encaixes) aparecem lado a lado. Clique num atendimento para abrir os detalhes e as ações no painel lateral; na semana e no mês, clique no dia para abri-lo.

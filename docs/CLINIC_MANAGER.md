@@ -88,6 +88,12 @@ Funções comuns no mercado de gestão de clínicas de estética, organizadas pe
 - Encaixe simultâneo (decisão de 15/12/2026): o encaixe, feito só pela equipe, pode ficar fora do expediente e no mesmo horário de outro atendimento do profissional (a restrição de sobreposição ignora encaixes). Atendimentos comuns e os do atendente do WhatsApp só entram em horário livre: a API confere, sob a trava do profissional, que não caiam sobre outro atendimento, encaixe incluído. Sala e equipamento continuam sem sobreposição. Não haverá link de agendamento online: o atendente do WhatsApp agenda sozinho os procedimentos marcados "Pode ser agendado pelo atendimento automático" (na importação, os que têm preço).
 - Testes: `tests/test_clinic_import_postgres.py` (leitura dos formatos, prévia sem gravar, escolhas obrigatórias, importação e reimportação idempotente, permissões, saldo usado na comanda).
 
+### Pré-venda de sessões e nova navegação (implementada, `0031_clinic_prepaid`)
+
+- Pedido da LK (15/12/2026): o cliente compra sessões avulsas (ex.: 2 limpezas), faz uma hoje e deixa a outra paga. Na comanda, o item de procedimento tem "das quais para depois (pré-venda)"; ao fechar a comanda, essas sessões viram um crédito de sessões do cliente (pacote com `sale_id`, valor = sessões × preço do item), que não pode ser cobrado de novo.
+- Baixa automática: ao agendar, a sessão já paga (pacote ou pré-venda, a que vence primeiro) vem escolhida; ao abrir a comanda de um atendimento sem pacote, se o cliente tem sessão paga daquele procedimento ela é baixada (item com valor zero e `session_package_id`); ao incluir o procedimento à mão na comanda, a opção "usar sessão já paga" vem marcada. Cancelar a comanda devolve a sessão. O saldo de sessões soma atendimentos concluídos/faltas e baixas em comandas não canceladas.
+- Navegação em dois níveis (Agenda, Clientes, Caixa e estoque, WhatsApp, Cadastros, Configurações) e tela mais larga no portal. Agenda com visão de dia (grade de horários por profissional, expediente destacado, linha da hora atual, encaixes simultâneos lado a lado e detalhes num painel lateral), semana e mês.
+
 ## 4. Configuração (fases 4 e 5)
 
 ```env
@@ -115,6 +121,8 @@ Nenhuma dessas variáveis recorre às chaves `FN_BOT_*` do Barber Manager.
 - A cada fase: suíte completa, lint e comparação das assinaturas (sha256) dos arquivos do Barber Manager e das migrações com o estado de referência (`cfaec24`).
 
 ## 6. Publicação e reversão
+
+Pré-venda: migração `0031_clinic_prepaid`, nova imagem da API e site. Reversão: `alembic downgrade 0030_clinic_import_credit` (as pré-vendas continuam como pacotes comuns; baixas feitas direto na comanda deixam de contar no saldo de sessões).
 
 Importação e saldo: migração `0030_clinic_import_credit`, nova imagem da API, Caddy (limite de 13 MB para `clinic/import/(preview|apply)`) e site. Reversão: `alembic downgrade 0029_fiscal_emission` apaga saldos e vínculos de importação (os clientes, procedimentos e agendamentos importados continuam); fazer só a partir do backup.
 

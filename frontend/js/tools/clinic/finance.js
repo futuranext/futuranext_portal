@@ -42,7 +42,8 @@ function saleEditor(base, sale, model, products, signal, refresh) {
   const items = table(['Item', 'Profissional', 'Qtd.', 'Valor', ''], sale.items.map((item) => {
     const remove = button('Remover', true);
     remove.addEventListener('click', runAction(remove, status, () => change(`/items/${resource(item.id)}`, 'DELETE', undefined, null)));
-    return [item.description, item.professional || '—', String(item.quantity), money(item.quantity * item.unit_price_cents), open ? remove : ''];
+    const later = item.prepaid_sessions ? ` · ${item.prepaid_sessions} para depois (pré-venda)` : '';
+    return [`${item.description}${later}`, item.professional || '—', String(item.quantity), money(item.quantity * item.unit_price_cents), open ? remove : ''];
   }), 'Nenhum item.');
   const payments = table(['Forma', 'Parcelas', 'Valor', ''], sale.payments.map((payment) => {
     const remove = button('Remover', true);
@@ -63,14 +64,41 @@ function saleEditor(base, sale, model, products, signal, refresh) {
     const target = select([], {'aria-label': 'Item'});
     const professional = select([['', 'Sem profissional'], ...options(activeOnly(model.professionals))], {'aria-label': 'Profissional'});
     const quantity = element('input', {type: 'number', min: 1, max: 1000, value: 1, 'aria-label': 'Quantidade', class: 'clinic-qty'});
+    // Pré-venda: das sessões compradas, quantas ficam pagas para depois (viram crédito de sessões ao fechar).
+    const later = element('input', {type: 'number', min: 0, max: 60, value: 0, 'aria-label': 'Sessões para depois (pré-venda)'});
+    const laterLabel = element('label', {class: 'clinic-later', title: 'Pré-venda: ficam pagas e são baixadas quando o cliente voltar'}, 'das quais para depois (pré-venda):', later);
+    // Sessão já paga (pacote ou pré-venda) do cliente para este procedimento: baixa automática.
+    const usePaid = element('input', {type: 'checkbox', checked: true});
+    const usePaidLabel = element('label', {class: 'check'}, usePaid, '');
+    let paidSessions = null;
     let packages = [];
+    let clientPackages = null;
+    async function paidFor() {
+      paidSessions = null;
+      if (kind.value === 'procedure' && sale.client_id && target.value) {
+        clientPackages ??= await api(`${base}/clients/${resource(sale.client_id)}/packages`, {signal}).catch(() => []);
+        const today = new Date().toISOString().slice(0, 10);
+        paidSessions = clientPackages.filter((item) => item.status === 'active' && item.sessions_left > 0
+          && item.procedure_id === target.value && (!item.expires_on || item.expires_on >= today))
+          .sort((a, b) => (a.expires_on ?? '9999').localeCompare(b.expires_on ?? '9999'))[0] ?? null;
+      }
+      usePaidLabel.hidden = !paidSessions;
+      if (paidSessions) {
+        usePaid.checked = true;
+        usePaidLabel.lastChild.textContent = ` usar sessão já paga (${paidSessions.sessions_left} livre${paidSessions.sessions_left > 1 ? 's' : ''}${paidSessions.sale_id ? ', pré-venda' : ', pacote'})`;
+      }
+      laterLabel.hidden = kind.value !== 'procedure' || !sale.client_id || (paidSessions && usePaid.checked);
+    }
+    usePaid.addEventListener('change', () => { laterLabel.hidden = usePaid.checked; });
     const fill = () => {
       const list = kind.value === 'procedure' ? options(activeOnly(model.procedures), (item) => `${item.name} · ${money(item.price_cents)}`)
         : kind.value === 'product' ? options(products.filter((item) => item.active && item.usage !== 'use'), (item) => `${item.name} · ${money(item.sale_price_cents)} · estoque ${item.stock}`)
           : packages.filter((item) => item.status === 'active').map((item) => [item.id, `${item.procedure} · ${item.sessions_total} sessões · ${money(item.price_cents)}`]);
       target.replaceChildren(...[['', list.length ? 'Selecione' : 'Nada disponível'], ...list].map(([value, label]) => element('option', {value}, label)));
       quantity.hidden = kind.value === 'package';
+      void paidFor();
     };
+    target.addEventListener('change', () => void paidFor());
     kind.addEventListener('change', async () => {
       if (kind.value === 'package' && sale.client_id && !packages.length) {
         packages = await api(`${base}/clients/${resource(sale.client_id)}/packages`, {signal}).catch(() => []);
@@ -82,11 +110,16 @@ function saleEditor(base, sale, model, products, signal, refresh) {
     add.addEventListener('click', runAction(add, status, () => {
       if (!target.value) throw new UserMessage('Escolha o item.');
       const id = {procedure: 'procedure_id', product: 'product_id', package: 'package_id'}[kind.value];
+      const usingPaid = kind.value === 'procedure' && paidSessions && usePaid.checked;
+      const prepaid = kind.value === 'procedure' && !usingPaid ? Number(later.value) || 0 : 0;
+      if (prepaid > Number(quantity.value)) throw new UserMessage('As sessões para depois não podem passar da quantidade.');
+      clientPackages = null;
       return change('/items', 'POST', {kind: kind.value, [id]: target.value, professional_id: professional.value || null,
-        quantity: kind.value === 'package' ? 1 : Number(quantity.value)}, null,
-      {409: 'Item indisponível: produto fora de venda, pacote já cobrado ou de outro cliente.'});
+        quantity: kind.value === 'package' ? 1 : Number(quantity.value), prepaid_sessions: prepaid,
+        session_package_id: usingPaid ? paidSessions.id : null}, null,
+      {409: 'Item indisponível: produto fora de venda, pacote já cobrado, de outro cliente ou sem sessões livres.'});
     }));
-    content.push(element('div', {class: 'form-actions'}, kind, target, quantity, professional, add));
+    content.push(element('div', {class: 'form-actions'}, kind, target, quantity, laterLabel, usePaidLabel, professional, add));
 
     const discount = element('input', {inputmode: 'decimal', value: centsInput(sale.discount_cents), 'aria-label': 'Desconto em reais', class: 'clinic-qty'});
     const applyDiscount = button('Aplicar desconto', true);

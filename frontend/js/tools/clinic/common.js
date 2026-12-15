@@ -40,6 +40,19 @@ export function shiftDate(day, days) {
   return date.toISOString().slice(0, 10);
 }
 
+// Segunda-feira da semana do dia (AAAA-MM-DD) e primeiro dia do mês.
+export const weekdayOf = (day) => (new Date(`${day}T00:00:00Z`).getUTCDay() + 6) % 7;
+export const mondayOf = (day) => shiftDate(day, -weekdayOf(day));
+export const monthStart = (day) => `${day.slice(0, 8)}01`;
+export function shiftMonth(day, months) {
+  const date = new Date(`${monthStart(day)}T00:00:00Z`);
+  date.setUTCMonth(date.getUTCMonth() + months);
+  return date.toISOString().slice(0, 10);
+}
+// Período carregado para a agenda: o mês inteiro ou duas semanas a partir da segunda-feira.
+export const agendaRange = (day, mode) => (mode === 'month' ? {from: monthStart(day), to: shiftMonth(day, 1)}
+  : {from: mondayOf(day), to: shiftDate(mondayOf(day), 14)});
+
 export function formatPhone(digits) {
   if (!digits) return '';
   const national = digits.startsWith('55') ? digits.slice(2) : digits;

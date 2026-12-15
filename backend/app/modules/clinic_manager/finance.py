@@ -26,6 +26,7 @@ from .finance_models import (
     share,
 )
 from .models import CLINIC_TZ
+from .records import packages_of, usable_package
 from .repository import ClinicRepository, Record
 from .routes import clinic, require
 
@@ -241,7 +242,8 @@ def sale_detail(repo: ClinicRepository, sale_id: UUID) -> Record:
     """, id=sale_id), "Comanda")
     sale["items"] = _rows(repo, """
         SELECT item.id, item.kind, item.procedure_id, item.product_id, item.package_id, item.professional_id,
-               person.name AS professional, item.description, item.quantity, item.unit_price_cents, item.commission_bp
+               person.name AS professional, item.description, item.quantity, item.unit_price_cents, item.commission_bp,
+               item.prepaid_sessions, item.session_package_id
         FROM clinic_manager.sale_items item
         LEFT JOIN clinic_manager.professionals person ON person.tenant_id = item.tenant_id AND person.id = item.professional_id
         WHERE item.tenant_id = :tenant AND item.sale_id = :sale ORDER BY item.created_at, item.id
@@ -264,7 +266,7 @@ def _credit_used(sale: Record) -> int:
 
 
 def _open_sale(repo: ClinicRepository, sale_id: UUID) -> Record:
-    sale = require(_row(repo, "SELECT id, status, appointment_id FROM clinic_manager.sales WHERE tenant_id = :tenant "
+    sale = require(_row(repo, "SELECT id, status, appointment_id, client_id FROM clinic_manager.sales WHERE tenant_id = :tenant "
                               "AND id = :id FOR UPDATE", id=sale_id), "Comanda")
     if sale["status"] != "open":
         raise HTTPException(409, "A comanda já foi fechada ou cancelada.")
@@ -274,11 +276,26 @@ def _open_sale(repo: ClinicRepository, sale_id: UUID) -> Record:
 def _add_item(repo: ClinicRepository, sale_id: UUID, values: Record) -> None:
     repo.connection.execute(text("""
         INSERT INTO clinic_manager.sale_items (tenant_id, sale_id, kind, procedure_id, product_id, package_id,
-            professional_id, description, quantity, unit_price_cents, commission_bp)
+            professional_id, description, quantity, unit_price_cents, commission_bp, prepaid_sessions, session_package_id)
         VALUES (:tenant, :sale, :kind, :procedure_id, :product_id, :package_id, :professional_id, :description,
-            :quantity, :unit_price_cents, :commission_bp)
+            :quantity, :unit_price_cents, :commission_bp, :prepaid_sessions, :session_package_id)
     """), {"tenant": repo.tenant, "sale": sale_id, "procedure_id": None, "product_id": None, "package_id": None,
-           "professional_id": None, "commission_bp": 0, **values})
+           "professional_id": None, "commission_bp": 0, "prepaid_sessions": 0, "session_package_id": None, **values})
+
+
+def _session_from(repo: ClinicRepository, client_id: UUID | None, procedure_id: UUID, package_id: UUID | None,
+                  quantity: int) -> Record | None:
+    """Sessão já paga (pacote ou pré-venda) para baixar na comanda: a escolhida ou, sem escolha, nenhuma."""
+    if package_id is None:
+        return None
+    if client_id is None:
+        raise HTTPException(422, "Escolha o cliente da comanda para usar uma sessão já paga.")
+    lock_client(repo, client_id)
+    chosen = next((row for row in packages_of(repo, client_id) if row["id"] == package_id), None)
+    if chosen is None or chosen["procedure_id"] != procedure_id or chosen["status"] != "active" \
+            or chosen["sessions_left"] < quantity or (chosen["expires_on"] and chosen["expires_on"] < _today()):
+        raise HTTPException(409, "Este cliente não tem sessões já pagas livres deste procedimento.")
+    return chosen
 
 
 def _professional_commission(repo: ClinicRepository, professional_id: UUID | None) -> int:
@@ -323,6 +340,18 @@ def create_sale(tenant_id: UUID, body: SaleCreate, database: Data, identity: Cur
             client=client_id, appointment=body.appointment_id, actor=repo.actor)
         if appointment:
             from_package = appointment["package_id"] is not None
+            prepaid = None
+            if not from_package:  # cliente com sessão já paga deste procedimento: baixa automática
+                lock_client(repo, appointment["client_id"])
+                prepaid = usable_package(repo, appointment["client_id"], appointment["procedure_id"], _today())
+            if prepaid:
+                _add_item(repo, sale["id"], {
+                    "kind": "procedure", "procedure_id": appointment["procedure_id"],
+                    "professional_id": appointment["professional_id"],
+                    "description": f"{appointment['label']} (sessão já paga)"[:160], "quantity": 1,
+                    "unit_price_cents": 0, "commission_bp": 0, "session_package_id": prepaid["id"],
+                })
+                return sale_detail(repo, sale["id"])
             _add_item(repo, sale["id"], {
                 "kind": "procedure", "procedure_id": appointment["procedure_id"],
                 "professional_id": appointment["professional_id"],
@@ -349,7 +378,13 @@ def add_sale_item(tenant_id: UUID, sale_id: UUID, body: SaleItemInput, database:
             procedure = require(repo.catalog_item("procedures", body.procedure_id), "Procedimento")
             values = {"procedure_id": body.procedure_id, "description": procedure["name"],
                       "unit_price_cents": procedure["price_cents"] if body.unit_price_cents is None else body.unit_price_cents,
-                      "commission_bp": commission}
+                      "commission_bp": commission, "prepaid_sessions": body.prepaid_sessions}
+            if body.prepaid_sessions and not sale["client_id"]:
+                raise HTTPException(422, "Escolha o cliente da comanda para deixar sessões para depois.")
+            session = _session_from(repo, sale["client_id"], body.procedure_id, body.session_package_id, body.quantity)
+            if session:
+                values |= {"description": f"{procedure['name']} (sessão já paga)"[:160], "unit_price_cents": 0,
+                           "commission_bp": 0, "session_package_id": session["id"]}
         elif body.kind == "product":
             found = products_of(repo, body.product_id)
             product = require(found[0] if found else None, "Produto")
@@ -362,7 +397,7 @@ def add_sale_item(tenant_id: UUID, sale_id: UUID, body: SaleItemInput, database:
                       "commission_bp": product["commission_bp"] if body.professional_id else 0}
         else:
             package = require(_row(repo, """SELECT package.id, package.client_id, package.price_cents, package.status,
-                    procedure.name FROM clinic_manager.packages package
+                    package.sale_id, procedure.name FROM clinic_manager.packages package
                 JOIN clinic_manager.procedures procedure ON procedure.tenant_id = package.tenant_id
                  AND procedure.id = package.procedure_id
                 WHERE package.tenant_id = :tenant AND package.id = :id""", id=body.package_id), "Pacote")
@@ -370,6 +405,8 @@ def add_sale_item(tenant_id: UUID, sale_id: UUID, body: SaleItemInput, database:
                            id=sale_id)
             if package["status"] != "active" or (current["client_id"] and current["client_id"] != package["client_id"]):
                 raise HTTPException(409, "O pacote está cancelado ou é de outro cliente.")
+            if package["sale_id"]:
+                raise HTTPException(409, "Essas sessões já foram pagas (pré-venda).")
             charged = _row(repo, """SELECT 1 AS charged FROM clinic_manager.sale_items item
                 JOIN clinic_manager.sales sale ON sale.tenant_id = item.tenant_id AND sale.id = item.sale_id
                 WHERE item.tenant_id = :tenant AND item.package_id = :package AND sale.status <> 'cancelled' LIMIT 1""",
@@ -458,6 +495,24 @@ def close_sale(tenant_id: UUID, sale_id: UUID, database: Data, identity: Current
                     created_by)
                 VALUES (:tenant, :client, :amount, 'comanda', :sale, 'Usado na comanda', :actor)
             """), {"tenant": tenant_id, "client": current["client_id"], "amount": -used, "sale": sale_id,
+                   "actor": repo.actor})
+        prepaid: dict[UUID, list[int]] = {}
+        for item in current["items"]:
+            if item["prepaid_sessions"]:
+                sessions, cents = prepaid.get(item["procedure_id"], [0, 0])
+                prepaid[item["procedure_id"]] = [sessions + item["prepaid_sessions"],
+                                                 cents + item["prepaid_sessions"] * item["unit_price_cents"]]
+        if prepaid and not current["client_id"]:
+            raise HTTPException(409, "A comanda tem sessões para depois, mas não tem cliente.")
+        for procedure_id, (sessions, cents) in prepaid.items():
+            if sessions > 60:
+                raise HTTPException(409, "No máximo 60 sessões para depois por procedimento.")
+            repo.connection.execute(text("""
+                INSERT INTO clinic_manager.packages (tenant_id, client_id, procedure_id, sessions_total, price_cents,
+                    notes, sale_id, created_by)
+                VALUES (:tenant, :client, :procedure, :sessions, :cents, :notes, :sale, :actor)
+            """), {"tenant": tenant_id, "client": current["client_id"], "procedure": procedure_id, "sessions": sessions,
+                   "cents": cents, "notes": f"Pré-venda na comanda de {_today():%d/%m/%Y}", "sale": sale_id,
                    "actor": repo.actor})
         for item in current["items"]:
             if item["kind"] == "product":

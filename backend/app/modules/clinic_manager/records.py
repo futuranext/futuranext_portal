@@ -273,8 +273,12 @@ def remove_file(tenant_id: UUID, file_id: UUID, database: Data, identity: Curren
 PACKAGE_SELECT = """
     SELECT package.id, package.client_id, package.procedure_id, procedure.name AS procedure, package.budget_id,
            package.sessions_total, package.price_cents, package.expires_on, package.status, package.notes,
-           package.created_at,
-           count(item.id) FILTER (WHERE item.status IN ('completed', 'no_show')) AS sessions_used,
+           package.created_at, package.sale_id,
+           count(item.id) FILTER (WHERE item.status IN ('completed', 'no_show')) + coalesce((
+               SELECT sum(used.quantity) FROM clinic_manager.sale_items used
+               JOIN clinic_manager.sales used_sale ON used_sale.tenant_id = used.tenant_id AND used_sale.id = used.sale_id
+               WHERE used.tenant_id = package.tenant_id AND used.session_package_id = package.id
+                 AND used_sale.status <> 'cancelled'), 0)::int AS sessions_used,
            count(item.id) FILTER (WHERE item.status IN ('scheduled', 'confirmed', 'checked_in')) AS sessions_booked
     FROM clinic_manager.packages package
     JOIN clinic_manager.procedures procedure ON procedure.tenant_id = package.tenant_id AND procedure.id = package.procedure_id
@@ -290,6 +294,16 @@ def packages_of(repo: ClinicRepository, client_id: UUID) -> list[Record]:
     for row in rows:
         row["sessions_left"] = row["sessions_total"] - row["sessions_used"] - row["sessions_booked"]
     return rows
+
+
+def usable_package(repo: ClinicRepository, client_id: UUID, procedure_id: UUID, on_day: date,
+                   quantity: int = 1) -> Record | None:
+    """Pacote ou pré-venda do cliente com sessões livres para o procedimento (o que vence primeiro)."""
+    options = [row for row in packages_of(repo, client_id)
+               if row["procedure_id"] == procedure_id and row["status"] == "active" and row["sessions_left"] >= quantity
+               and (row["expires_on"] is None or row["expires_on"] >= on_day)]
+    options.sort(key=lambda row: (row["expires_on"] or date.max, row["created_at"]))
+    return options[0] if options else None
 
 
 def package_for_booking(repo: ClinicRepository, package_id: UUID, client_id: UUID, procedure_id: UUID,

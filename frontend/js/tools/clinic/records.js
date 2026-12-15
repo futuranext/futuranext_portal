@@ -164,12 +164,13 @@ export async function packagesPanel(base, client, model, signal, refresh) {
       }));
       actions.push(cancel);
     }
-    return [element('strong', {}, item.procedure), `${item.sessions_used} feitas · ${item.sessions_booked} agendadas · ${item.sessions_left} livres de ${item.sessions_total}`,
+    return [element('span', {}, element('strong', {}, item.procedure), item.sale_id ? ' ' : '', item.sale_id ? badge('Pré-venda', 'info') : ''), `${item.sessions_used} feitas · ${item.sessions_booked} agendadas · ${item.sessions_left} livres de ${item.sessions_total}`,
       money(item.price_cents), item.expires_on ? dateLabel(`${item.expires_on}T12:00:00Z`) : 'Sem validade',
       item.status === 'active' ? badge('Ativo', 'ok') : badge('Cancelado', 'off'), element('span', {}, ...actions, status)];
   });
   return element('div', {class: 'stack'},
-    table(['Procedimento', 'Sessões', 'Valor', 'Validade', 'Situação', ''], rows, 'Nenhum pacote.'),
+    table(['Procedimento', 'Sessões', 'Valor', 'Validade', 'Situação', ''], rows, 'Nenhum pacote ou pré-venda.'),
+    element('p', {class: 'muted'}, 'Pré-venda: sessões pagas numa comanda para fazer depois. Ao agendar ou lançar o procedimento, a sessão é baixada automaticamente.'),
     element('details', {class: 'clinic-disclosure'}, element('summary', {}, 'Vender pacote'),
       actionForm([
         field('Procedimento', select([['', 'Selecione'], ...options(activeOnly(model.procedures))], {name: 'procedure_id', required: true})),
