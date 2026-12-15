@@ -273,7 +273,7 @@ def remove_file(tenant_id: UUID, file_id: UUID, database: Data, identity: Curren
 PACKAGE_SELECT = """
     SELECT package.id, package.client_id, package.procedure_id, procedure.name AS procedure, package.budget_id,
            package.sessions_total, package.price_cents, package.expires_on, package.status, package.notes,
-           package.created_at, package.sale_id,
+           package.created_at, package.sale_id, package.subscription_id,
            count(item.id) FILTER (WHERE item.status IN ('completed', 'no_show')) + coalesce((
                SELECT sum(used.quantity) FROM clinic_manager.sale_items used
                JOIN clinic_manager.sales used_sale ON used_sale.tenant_id = used.tenant_id AND used_sale.id = used.sale_id

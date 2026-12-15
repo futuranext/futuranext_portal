@@ -3,6 +3,7 @@ import {api, resource} from '../../client.js';
 import {actionForm, button, checkField, definitionList, element, field, inputField, panel, select, UserMessage} from '../../ui.js';
 import {badge, dateLabel, formatPhone, hour, money, statusLabel, table, toCents} from './common.js';
 import {budgetsPanel, clinicalPanel, packagesPanel} from './records.js';
+import {clientClubPanel} from './growth.js';
 
 const genders = [['', 'Não informado'], ['feminino', 'Feminino'], ['masculino', 'Masculino'], ['outro', 'Outro'], ['nao_informar', 'Prefere não informar']];
 const text = (data, name) => String(data.get(name) ?? '').trim();
@@ -50,7 +51,7 @@ function history(items) {
   ]), 'Nenhum atendimento ainda.');
 }
 
-const creditKind = {importacao: 'Importação', ajuste: 'Lançamento manual', comanda: 'Comanda'};
+const creditKind = {importacao: 'Importação', ajuste: 'Lançamento manual', comanda: 'Comanda', cashback: 'Cashback'};
 
 // Saldo do cliente: crédito (a favor) ou dívida. A recepção consulta; o administrador lança.
 async function creditsPanel(base, item, canEdit, signal, again) {
@@ -95,7 +96,7 @@ export async function clientsView(base, signal, save, model, canEdit) {
     const item = await api(`${base}/clients/${resource(id)}`, {signal});
     if (signal?.aborted) return;
     const section = element('div', {class: 'stack'});
-    const sections = [['history', 'Cadastro e histórico'], ['clinical', 'Prontuário'], ['packages', 'Pacotes'], ['credits', 'Saldo'], ['budgets', 'Orçamentos']];
+    const sections = [['history', 'Cadastro e histórico'], ['clinical', 'Prontuário'], ['packages', 'Pacotes'], ['credits', 'Saldo'], ['club', 'Clube'], ['budgets', 'Orçamentos']];
     const nav = element('nav', {class: 'form-actions clinic-tabs', 'aria-label': 'Ficha do cliente'});
     const show = async (key) => {
       for (const control of nav.children) control.setAttribute('aria-current', control.dataset.key === key ? 'page' : 'false');
@@ -104,6 +105,7 @@ export async function clientsView(base, signal, save, model, canEdit) {
       else if (key === 'clinical') section.replaceChildren(await clinicalPanel(base, item, canEdit, signal));
       else if (key === 'packages') section.replaceChildren(await packagesPanel(base, item, model, signal, again));
       else if (key === 'credits') section.replaceChildren(await creditsPanel(base, item, canEdit, signal, again));
+      else if (key === 'club') section.replaceChildren(await clientClubPanel(base, item, signal));
       else section.replaceChildren(await budgetsPanel(base, model, signal, again, item));
     };
     for (const [key, label] of sections) {

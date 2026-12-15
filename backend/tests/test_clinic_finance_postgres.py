@@ -4,6 +4,7 @@ import base64
 import secrets
 from collections.abc import Iterator
 from datetime import datetime, timedelta
+from typing import ClassVar
 from uuid import UUID
 
 import pytest
@@ -170,6 +171,12 @@ def test_sale_from_appointment_to_reports(finance: Clinic) -> None:
     assert report["result_cents"] == 25200 - 456 - 5000 - 5656
     assert report["by_method"] == {"pix": 10000, "credito": 15200}
     assert any(item["id"] == cream["id"] for item in report["low_stock"])
+    assert {"served", "came_back", "first_timers", "rate"} <= set(report["returning"])
+    wide = call(finance, "GET", f"/reports?from={today - timedelta(days=30)}&to={today + timedelta(days=60)}",
+                finance.carol)
+    assert sum(cell["total"] for cell in wide["heatmap"]) >= 1
+    assert all(0 <= cell["weekday"] <= 6 and 0 <= cell["hour"] <= 23 for cell in wide["heatmap"])
+    assert sum(row["clients"] for row in report["origins"]) >= 1
 
 
 def test_packages_are_charged_once_and_sessions_are_free(finance: Clinic) -> None:
@@ -240,3 +247,144 @@ def test_presale_keeps_sessions_and_the_next_visit_uses_them(finance: Clinic) ->
     loose = call(finance, "POST", "/sales", finance.dani, {"client_id": None}, 201)
     call(finance, "POST", f"/sales/{loose['id']}/items", finance.dani, {"kind": "procedure", "procedure_id": procedure,
                                                                         "quantity": 2, "prepaid_sessions": 1}, 422)
+
+
+def test_subscription_gift_card_and_cashback(finance: Clinic) -> None:
+    team = setup_team(finance)
+    client, procedure = team["client"]["id"], team["procedure"]["id"]
+    # Clube: plano com 2 sessões por mês, cobrado na comanda; ao fechar viram as sessões do mês.
+    call(finance, "POST", "/plans", finance.dani, {"name": "Clube Pele", "price_cents": 30000,
+                                                    "items": [{"procedure_id": procedure, "sessions": 2}]}, 403)
+    plan = call(finance, "POST", "/plans", finance.carol, {"name": "Clube Pele", "price_cents": 30000,
+                                                            "items": [{"procedure_id": procedure, "sessions": 2}]}, 201)
+    subscription = call(finance, "POST", "/subscriptions", finance.dani, {"client_id": client, "plan_id": plan["id"]}, 201)
+    assert subscription["paid_this_month"] is False
+    sale = call(finance, "POST", "/sales", finance.dani, {"client_id": client}, 201)
+    path = f"/sales/{sale['id']}"
+    sale = call(finance, "POST", f"{path}/items", finance.dani, {"kind": "subscription",
+                                                                "subscription_id": subscription["id"]}, 201)
+    assert sale["total_cents"] == 30000
+    call(finance, "POST", f"{path}/items", finance.dani, {"kind": "subscription", "subscription_id": subscription["id"]}, 409)
+    # Vale-presente vendido na mesma comanda.
+    sale = call(finance, "POST", f"{path}/items", finance.dani, {"kind": "gift_card", "gift_amount_cents": 10000,
+                                                                "recipient_name": "Ana"}, 201)
+    code = sale["items"][-1]["description"].split()[1]
+    assert sale["total_cents"] == 40000
+    assert call(finance, "GET", f"/gift-cards?code={code}", finance.dani) == []  # pendente até fechar
+    # Cashback de 5% sobre o que foi pago (não sobre saldo ou vale).
+    call(finance, "PUT", "/loyalty", finance.dani, {"cashback_bp": 500}, 403)
+    call(finance, "PUT", "/loyalty", finance.carol, {"cashback_bp": 500, "cashback_min_cents": 1000})
+    call(finance, "POST", f"{path}/payments", finance.dani, {"method": "pix", "amount_cents": 40000}, 201)
+    call(finance, "POST", f"{path}/close", finance.dani)
+    packages = call(finance, "GET", f"/clients/{client}/packages", finance.dani)
+    [month] = [item for item in packages if item.get("subscription_id")]
+    assert (month["sessions_total"], month["price_cents"]) == (2, 30000) and month["expires_on"]
+    assert call(finance, "GET", "/subscriptions", finance.dani)[0]["paid_this_month"] is True
+    credits = call(finance, "GET", f"/clients/{client}/credits", finance.dani)
+    assert credits["balance_cents"] == 2000 and credits["moves"][0]["kind"] == "cashback"
+
+    # Vale usado como pagamento em outra comanda (sem cliente), até o saldo.
+    [card] = call(finance, "GET", f"/gift-cards?code={code}", finance.dani)
+    assert (card["status"], card["balance_cents"]) == ("active", 10000)
+    other = call(finance, "POST", "/sales", finance.dani, {"client_id": None}, 201)
+    other_path = f"/sales/{other['id']}"
+    call(finance, "POST", f"{other_path}/items", finance.dani, {"kind": "procedure", "procedure_id": procedure}, 201)
+    call(finance, "POST", f"{other_path}/payments", finance.dani, {"method": "vale_presente", "amount_cents": 12000,
+                                                                    "gift_card_code": code}, 422)
+    call(finance, "POST", f"{other_path}/payments", finance.dani, {"method": "vale_presente", "amount_cents": 5000,
+                                                                    "gift_card_code": "ZZZZZZZZ"}, 404)
+    call(finance, "POST", f"{other_path}/payments", finance.dani, {"method": "vale_presente", "amount_cents": 10000,
+                                                                    "gift_card_code": code.lower()}, 201)
+    call(finance, "POST", f"{other_path}/payments", finance.dani, {"method": "pix", "amount_cents": 8000}, 201)
+    call(finance, "POST", f"{other_path}/close", finance.dani)
+    assert call(finance, "GET", f"/gift-cards?code={code}", finance.dani)[0]["balance_cents"] == 0
+    call(finance, "PUT", "/loyalty", finance.carol, {"cashback_bp": 0})
+
+
+def test_duplicate_clients_are_merged(finance: Clinic) -> None:
+    team = setup_team(finance)
+    keep = team["client"]
+    other = finance.post("/clients", {"full_name": "maria   TESTE", "email": "maria@exemplo.com",
+                                      "cpf": "52998224725"}, finance.dani)
+    call(finance, "POST", "/clients/" + other["id"] + "/credits", finance.carol, {"amount_cents": 1500, "reason": "Troco"}, 201)
+    groups = call(finance, "GET", "/client-duplicates", finance.carol)
+    assert any({keep["id"], other["id"]} <= {person["id"] for person in group["clients"]} for group in groups)
+    call(finance, "POST", "/client-merge", finance.dani, {"keep_id": keep["id"], "duplicate_id": other["id"]}, 403)
+    merged = call(finance, "POST", "/client-merge", finance.carol, {"keep_id": keep["id"], "duplicate_id": other["id"]})
+    assert merged["client"]["cpf"] == "52998224725" and merged["client"]["email"] == "maria@exemplo.com"
+    assert call(finance, "GET", f"/clients/{keep['id']}/credits", finance.dani)["balance_cents"] == 1500
+    gone = call(finance, "GET", f"/clients/{other['id']}", finance.carol)
+    assert gone["active"] is False and "juntado" in gone["notes"]
+
+
+class FakeSefin:
+    """Emissor Nacional simulado: a primeira nota perde a resposta, a consulta da DPS a recupera."""
+
+    sent: ClassVar[list[bytes]] = []
+    known: ClassVar[dict] = {}
+
+    def __init__(self, environment, pfx, password):
+        assert environment == "restrita" and pfx
+
+    def close(self):
+        pass
+
+    def issue(self, xml: bytes):
+        from app.modules.nfse.sefin import CommunicationError, Result
+
+        FakeSefin.sent.append(xml)
+        ident = xml.split(b'Id="', 1)[1].split(b'"', 1)[0].decode()
+        FakeSefin.known[ident] = Result(True, access_key="3".zfill(50), number="77", xml=b"<NFSe>ok</NFSe>")
+        if len(FakeSefin.sent) == 1:
+            raise CommunicationError("ReadTimeout")
+        return FakeSefin.known[ident]
+
+    def find_by_dps(self, ident: str):
+        return FakeSefin.known.get(ident)
+
+
+def test_invoice_per_sale_with_own_certificate(finance: Clinic, monkeypatch) -> None:
+    from test_nfse import ISSUER, PASSWORD, rsa_certificate
+
+    from app.modules.clinic_manager import invoices
+
+    monkeypatch.setattr(invoices, "sefin_client", FakeSefin)
+    team = setup_team(finance)
+    procedure, client = team["procedure"]["id"], team["client"]["id"]
+    fiscal = f"/api/v1/tenants/{finance.tenant}/tools/clinica/fiscal"
+    sale = call(finance, "POST", "/sales", finance.dani, {"client_id": client}, 201)
+    path = f"/sales/{sale['id']}"
+    call(finance, "POST", f"{path}/items", finance.dani, {"kind": "procedure", "procedure_id": procedure,
+                                                          "unit_price_cents": 20000}, 201)
+    cream = product(finance, "Protetor NF")
+    call(finance, "POST", f"/products/{cream['id']}/entries", finance.carol, {"quantity": 3}, 201)
+    call(finance, "POST", f"{path}/items", finance.dani, {"kind": "product", "product_id": cream["id"]}, 201)
+    call(finance, "PUT", f"{path}/discount", finance.dani, {"discount_cents": 2500})
+    call(finance, "POST", f"{path}/invoice", finance.dani, {}, 409)  # sem parâmetros
+    settings = {"environment": "restrita", "issuer_cnpj": ISSUER, "municipality_ibge": "3519071",
+                "national_tax_code": "060101", "simples_option": 3, "lookup_address": False,
+                "service_description": "Serviços de estética: {servicos}"}
+    who = finance.who(finance.carol)
+    assert finance.client.put(f"{fiscal}/settings", headers=finance.who(finance.dani), json=settings).status_code == 403
+    assert finance.client.put(f"{fiscal}/settings", headers=who, json=settings).status_code == 200
+    call(finance, "POST", f"{path}/invoice", finance.dani, {}, 409)  # comanda aberta
+    call(finance, "POST", f"{path}/payments", finance.dani, {"method": "pix", "amount_cents": 22500}, 201)
+    call(finance, "POST", f"{path}/close", finance.dani)
+    call(finance, "POST", f"{path}/invoice", finance.dani, {}, 409)  # sem certificado
+    upload = {"content_base64": base64.b64encode(rsa_certificate()).decode(), "password": PASSWORD.decode()}
+    assert finance.client.put(f"{fiscal}/certificate", headers=who, json=upload).status_code == 200
+    call(finance, "POST", f"{path}/invoice", finance.dani, {"taker_document": "111.111.111-11"}, 422)
+    first = call(finance, "POST", f"{path}/invoice", finance.dani, {"taker_document": "529.982.247-25"})
+    # Só o serviço entra (R$ 200 - desconto rateado de 25 / 250 × 200 = 20): R$ 180.
+    assert first["status"] == "verificar" and first["amount_cents"] == 18000 and first["dps_number"] == 1
+    assert "Limpeza" in first["description"] or first["description"].startswith("Serviços de estética")
+    second = call(finance, "POST", f"{path}/invoice", finance.dani, {})
+    assert (second["id"], second["status"], second["nfse_number"]) == (first["id"], "emitida", "77")
+    assert len(FakeSefin.sent) == 1  # recuperada pela consulta, sem reenvio
+    call(finance, "POST", f"{path}/invoice", finance.dani, {}, 409)  # já emitida
+    assert finance.client.get(fiscal, headers=who).json()["next_dps_number"] == 2
+    call(finance, "PUT", "/invoice-counter", finance.carol, {"next_number": 1}, 422)
+    call(finance, "PUT", "/invoice-counter", finance.carol, {"next_number": 40})
+    xml = finance.client.get(f"{finance.path()}/invoices/{first['id']}/xml", headers=who)
+    assert xml.status_code == 200 and xml.content == b"<NFSe>ok</NFSe>"
+    assert call(finance, "GET", "/invoices", finance.dani)[0]["id"] == first["id"]

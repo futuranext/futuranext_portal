@@ -29,7 +29,9 @@ from .modules.clinic_manager.assistant import admin_router as clinic_ai_admin_ro
 from .modules.clinic_manager.assistant import router as clinic_assistant_router
 from .modules.clinic_manager.credits import router as clinic_credits_router
 from .modules.clinic_manager.finance import router as clinic_finance_router
+from .modules.clinic_manager.growth import router as clinic_growth_router
 from .modules.clinic_manager.import_routes import router as clinic_import_router
+from .modules.clinic_manager.invoices import router as clinic_invoices_router
 from .modules.clinic_manager.records import router as clinic_records_router
 from .modules.clinic_manager.routes import router as clinic_router
 from .modules.clinic_manager.whatsapp_routes import router as clinic_whatsapp_router
@@ -299,6 +301,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(clinic_records_router)
     app.include_router(clinic_finance_router)
     app.include_router(clinic_credits_router)
+    app.include_router(clinic_growth_router)
+    app.include_router(clinic_invoices_router)
     app.include_router(clinic_import_router)
     app.include_router(clinic_whatsapp_router)
     app.include_router(clinic_assistant_router)

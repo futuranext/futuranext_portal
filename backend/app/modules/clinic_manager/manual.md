@@ -74,3 +74,24 @@ Quando o cliente compra mais sessões do que faz no dia (ex.: comprou 2 limpezas
 ## Navegação e agenda
 
 O menu tem grupos no alto (Agenda, Clientes, Caixa e estoque, WhatsApp, Cadastros, Configurações) e as seções do grupo logo abaixo. A agenda tem visão de Dia, Semana e Mês: no dia, cada profissional é uma coluna com o expediente em branco; atendimentos no mesmo horário (encaixes) aparecem lado a lado. Clique num atendimento para abrir os detalhes e as ações no painel lateral; na semana e no mês, clique no dia para abri-lo.
+
+## Clube de assinatura
+Em Marketing › Clube de assinatura o administrador cria planos (mensalidade e sessões por mês de cada procedimento). A recepção assina o cliente ali mesmo ("Nova assinatura") ou vê na ficha, aba Clube. A mensalidade é cobrada na comanda: tipo de item "Mensalidade do clube". Ao fechar a comanda, as sessões do mês entram no crédito de sessões do cliente (selo "Clube") e valem até o fim do mês. A lista mostra quem já pagou o mês e quem está em aberto. Pausar ou cancelar não apaga sessões já pagas.
+
+## Vale-presente
+Venda: na comanda, tipo de item "Vale-presente", informe valor, para quem (opcional) e validade (opcional). O código de 8 letras/números aparece na descrição do item e passa a valer quando a comanda fecha. Uso: na comanda de quem vai usar, forma de pagamento "Vale-presente" e o código; o valor é abatido do saldo do vale. Consulte códigos e saldos em Marketing › Vale-presente.
+
+## Fidelidade (cashback)
+Em Marketing › Fidelidade o administrador define o percentual (ex.: 5%) e o valor mínimo da comanda. Ao fechar a comanda, o cliente ganha esse percentual do que pagou como crédito no Saldo dele (não conta o que foi pago com saldo ou vale). O crédito é usado na comanda como "Saldo do cliente". Use 0% para desligar.
+
+## Campanhas pelo WhatsApp (administrador)
+Em Marketing › Campanhas, combine filtros (ex.: fez Drenagem e nunca fez Limpeza; último atendimento há mais de 60 dias; aniversariantes do mês; como conheceu), clique em "Ver quem recebe", escreva a mensagem (use {nome}) e "Criar e enviar". Só recebem clientes que autorizaram WhatsApp e não pediram para sair; o envio é gradual pelo atendente do WhatsApp e pode ser cancelado.
+
+## Cadastros repetidos (administrador)
+Em Clientes › Cadastros repetidos aparecem clientes com o mesmo celular ou nome. Escolha qual cadastro manter e clique em "Juntar": agenda, prontuário, comandas, pacotes, saldo e assinaturas passam para ele, os dados em branco são completados e o repetido fica inativo. Não dá para desfazer.
+
+## Nota fiscal (NFS-e)
+Em Configurações › Nota fiscal o administrador envia o certificado digital A1 (exige verificação em duas etapas) e preenche os parâmetros com a contabilidade; comece em produção restrita. Na comanda fechada, clique em "Emitir nota fiscal": entram só os serviços (procedimentos, pacotes e mensalidades), com o desconto rateado; produtos e vale-presente ficam fora. O tomador é o cliente da comanda (precisa de CPF no cadastro) ou outro CPF/CNPJ informado na hora. Se o Emissor Nacional não responder, clique de novo depois: a nota é consultada antes de reenviar. O XML fica disponível para baixar.
+
+## Relatórios de retorno, horários e origem
+Em Caixa e estoque › Financeiro, no fim do resultado do período: taxa de retorno (atendidos que voltaram ou já marcaram), mapa de calor com os horários mais procurados e a origem dos novos clientes ("como conheceu").

@@ -72,7 +72,7 @@ class Database:
                         text("""
                     SELECT current_user = 'fn_app'
                        AND row_security_active('futuranext.organizations')
-                       AND version_num = '0031_clinic_prepaid'
+                       AND version_num = '0033_clinic_invoices'
                     FROM futuranext_meta.alembic_version
                 """)
                     )

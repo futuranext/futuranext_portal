@@ -732,7 +732,9 @@ class Engine:
     # --- Lembretes e retorno de clientes ------------------------------------------------------------
 
     def notify(self, tenant_id: UUID) -> dict[str, int]:
-        counts = {"lembrete": 0, "retorno": 0}
+        from .growth import render_campaign  # evita import circular (growth → routes)
+
+        counts = {"lembrete": 0, "retorno": 0, "campanha": 0}
         with self.store(tenant_id) as store:
             settings, channel, company = store.settings(), store.channel(), store.company()
             if not settings["enabled"] or channel is None:
@@ -765,6 +767,43 @@ class Engine:
                   AND NOT EXISTS (SELECT FROM clinic_manager.appointments item WHERE item.tenant_id = client.tenant_id
                                   AND item.client_id = client.id AND (item.starts_at > now() - make_interval(days => :days)))
                 ORDER BY client.id LIMIT 10""", days=settings["rescue_days"]) if settings["rescue"] else []
+            # Campanhas: poucas mensagens por rodada, só para quem autorizou e não pediu para sair.
+            campaign = store._all("""
+                SELECT target.campaign_id, target.client_id, campaign.message, client.phone,
+                       coalesce(nullif(client.social_name, ''), client.full_name) AS name,
+                       client.whatsapp_opt_in AND client.active AND client.phone IS NOT NULL
+                           AND NOT coalesce(contact.opted_out, false) AS reachable
+                FROM clinic_manager.campaign_recipients target
+                JOIN clinic_manager.campaigns campaign ON campaign.tenant_id = target.tenant_id
+                 AND campaign.id = target.campaign_id AND campaign.status = 'sending'
+                JOIN clinic_manager.clients client ON client.tenant_id = target.tenant_id AND client.id = target.client_id
+                LEFT JOIN clinic_manager.wa_contacts contact ON contact.tenant_id = client.tenant_id
+                 AND contact.phone = client.phone
+                WHERE target.tenant_id = :tenant AND target.status = 'pending'
+                ORDER BY campaign.created_at, target.client_id LIMIT 10""")
+            for item in campaign:
+                # Marca antes de enviar: uma falha não repete a mensagem a cada rodada.
+                store.connection.execute(text("""UPDATE clinic_manager.campaign_recipients SET status = :status,
+                    sent_at = now() WHERE tenant_id = :tenant AND campaign_id = :campaign AND client_id = :client"""),
+                    {"tenant": tenant_id, "campaign": item["campaign_id"], "client": item["client_id"],
+                     "status": "sent" if item["reachable"] else "skipped"})
+            store.connection.execute(text("""UPDATE clinic_manager.campaigns campaign SET status = 'done'
+                WHERE tenant_id = :tenant AND status = 'sending' AND NOT EXISTS (
+                    SELECT FROM clinic_manager.campaign_recipients target WHERE target.tenant_id = campaign.tenant_id
+                    AND target.campaign_id = campaign.id AND target.status = 'pending')"""), {"tenant": tenant_id})
+        for item in campaign:
+            if not item["reachable"]:
+                continue
+            first = (item["name"] or "").split(" ")[0]
+            key = f"campanha:{item['campaign_id']}:{item['client_id']}"
+            if self._notify_one(tenant_id, channel, item["phone"], first, render_campaign(item["message"], item["name"]),
+                                key):
+                counts["campanha"] += 1
+            else:
+                with self.store(tenant_id) as store:
+                    store.connection.execute(text("""UPDATE clinic_manager.campaign_recipients SET status = 'failed'
+                        WHERE tenant_id = :tenant AND campaign_id = :campaign AND client_id = :client"""),
+                        {"tenant": tenant_id, "campaign": item["campaign_id"], "client": item["client_id"]})
         for item in reminders:
             first = (item["name"] or "").split(" ")[0]
             message = (f"Olá{', ' + first if first else ''}! Lembrete da {company}: {item['label']} com "

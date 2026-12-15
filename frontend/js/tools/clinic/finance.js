@@ -3,12 +3,13 @@ import {api, ApiError, resource} from '../../client.js';
 import {
   actionForm, button, checkField, definitionList, element, field, inputField, panel, runAction, select, statusMessage, UserMessage,
 } from '../../ui.js';
+import {invoicePanel, reportExtras} from './growth.js';
 import {activeOnly, badge, centsInput, dateLabel, formatPhone, hour, money, options, percent, shiftDate, table, toCents, today} from './common.js';
 
 export const methodLabel = {dinheiro: 'Dinheiro', pix: 'Pix', debito: 'Cartão de débito', credito: 'Cartão de crédito',
-  credito_parcelado: 'Crédito parcelado', outro: 'Outro', saldo_cliente: 'Saldo do cliente'};
-// Formas com taxa configurável (o saldo do cliente não tem taxa).
-const methods = Object.entries(methodLabel).filter(([key]) => key !== 'saldo_cliente');
+  credito_parcelado: 'Crédito parcelado', outro: 'Outro', saldo_cliente: 'Saldo do cliente', vale_presente: 'Vale-presente'};
+// Formas com taxa configurável (saldo do cliente e vale-presente não têm taxa).
+const methods = Object.entries(methodLabel).filter(([key]) => key !== 'saldo_cliente' && key !== 'vale_presente');
 const unitLabel = {un: 'unidade', ml: 'ml', g: 'g', cx: 'caixa', fr: 'frasco'};
 const usageLabel = {use: 'Uso nos atendimentos', sale: 'Venda', both: 'Uso e venda'};
 const movementLabel = {entry: 'Entrada', use: 'Consumo', sale: 'Venda', adjust: 'Ajuste', loss: 'Perda'};
@@ -29,7 +30,7 @@ async function attempt(action, messages) {
 
 // --- Comandas ----------------------------------------------------------------------------------
 
-function saleEditor(base, sale, model, products, signal, refresh) {
+async function saleEditor(base, sale, model, products, signal, refresh) {
   const path = `${base}/sales/${resource(sale.id)}`;
   const open = sale.status === 'open';
   const status = statusMessage();
@@ -60,7 +61,14 @@ function saleEditor(base, sale, model, products, signal, refresh) {
     element('h3', {}, 'Itens'), items,
   ];
   if (open) {
-    const kind = select([['procedure', 'Procedimento'], ['product', 'Produto'], ['package', 'Pacote do cliente']], {'aria-label': 'Tipo do item'}, 'procedure');
+    const kind = select([['procedure', 'Procedimento'], ['product', 'Produto'], ['package', 'Pacote do cliente'],
+      ...(sale.client_id ? [['subscription', 'Mensalidade do clube']] : []), ['gift_card', 'Vale-presente']], {'aria-label': 'Tipo do item'}, 'procedure');
+    // Vale-presente: valor, para quem e validade (opcional).
+    const giftAmount = element('input', {inputmode: 'decimal', placeholder: 'Valor (R$)', 'aria-label': 'Valor do vale-presente', class: 'clinic-qty'});
+    const giftRecipient = element('input', {maxlength: 120, placeholder: 'Para quem (opcional)', 'aria-label': 'Nome do presenteado'});
+    const giftExpires = element('input', {type: 'date', 'aria-label': 'Validade do vale (opcional)', title: 'Validade (opcional)'});
+    const giftFields = element('span', {class: 'clinic-inline'}, giftAmount, giftRecipient, giftExpires);
+    let subscriptions = null;
     const target = select([], {'aria-label': 'Item'});
     const professional = select([['', 'Sem profissional'], ...options(activeOnly(model.professionals))], {'aria-label': 'Profissional'});
     const quantity = element('input', {type: 'number', min: 1, max: 1000, value: 1, 'aria-label': 'Quantidade', class: 'clinic-qty'});
@@ -91,11 +99,17 @@ function saleEditor(base, sale, model, products, signal, refresh) {
     }
     usePaid.addEventListener('change', () => { laterLabel.hidden = usePaid.checked; });
     const fill = () => {
-      const list = kind.value === 'procedure' ? options(activeOnly(model.procedures), (item) => `${item.name} · ${money(item.price_cents)}`)
+      const list = kind.value === 'gift_card' ? [] : kind.value === 'subscription'
+        ? (subscriptions ?? []).filter((item) => item.status === 'active').map((item) => [item.id,
+          `${item.plan} · ${money(item.price_cents)}${item.paid_this_month ? ' · mês já pago' : ''}`])
+        : kind.value === 'procedure' ? options(activeOnly(model.procedures), (item) => `${item.name} · ${money(item.price_cents)}`)
         : kind.value === 'product' ? options(products.filter((item) => item.active && item.usage !== 'use'), (item) => `${item.name} · ${money(item.sale_price_cents)} · estoque ${item.stock}`)
           : packages.filter((item) => item.status === 'active').map((item) => [item.id, `${item.procedure} · ${item.sessions_total} sessões · ${money(item.price_cents)}`]);
       target.replaceChildren(...[['', list.length ? 'Selecione' : 'Nada disponível'], ...list].map(([value, label]) => element('option', {value}, label)));
-      quantity.hidden = kind.value === 'package';
+      quantity.hidden = !['procedure', 'product'].includes(kind.value);
+      target.hidden = kind.value === 'gift_card';
+      giftFields.hidden = kind.value !== 'gift_card';
+      professional.hidden = kind.value === 'gift_card' || kind.value === 'subscription';
       void paidFor();
     };
     target.addEventListener('change', () => void paidFor());
@@ -103,12 +117,25 @@ function saleEditor(base, sale, model, products, signal, refresh) {
       if (kind.value === 'package' && sale.client_id && !packages.length) {
         packages = await api(`${base}/clients/${resource(sale.client_id)}/packages`, {signal}).catch(() => []);
       }
+      if (kind.value === 'subscription' && subscriptions === null) {
+        subscriptions = await api(`${base}/clients/${resource(sale.client_id)}/subscriptions`, {signal}).catch(() => []);
+      }
       fill();
     });
     fill();
     const add = button('Incluir item');
     add.addEventListener('click', runAction(add, status, () => {
+      if (kind.value === 'gift_card') {
+        if (toCents(giftAmount.value) < 100) throw new UserMessage('Informe o valor do vale (a partir de R$ 1,00).');
+        return change('/items', 'POST', {kind: 'gift_card', gift_amount_cents: toCents(giftAmount.value),
+          recipient_name: giftRecipient.value.trim(), gift_expires_on: giftExpires.value || null}, null,
+        {422: 'Confira o valor e a validade do vale-presente (a validade precisa ser futura).'});
+      }
       if (!target.value) throw new UserMessage('Escolha o item.');
+      if (kind.value === 'subscription') {
+        return change('/items', 'POST', {kind: 'subscription', subscription_id: target.value}, null,
+          {409: 'A mensalidade deste mês já foi cobrada ou a assinatura não está ativa.'});
+      }
       const id = {procedure: 'procedure_id', product: 'product_id', package: 'package_id'}[kind.value];
       const usingPaid = kind.value === 'procedure' && paidSessions && usePaid.checked;
       const prepaid = kind.value === 'procedure' && !usingPaid ? Number(later.value) || 0 : 0;
@@ -119,7 +146,7 @@ function saleEditor(base, sale, model, products, signal, refresh) {
         session_package_id: usingPaid ? paidSessions.id : null}, null,
       {409: 'Item indisponível: produto fora de venda, pacote já cobrado, de outro cliente ou sem sessões livres.'});
     }));
-    content.push(element('div', {class: 'form-actions'}, kind, target, quantity, laterLabel, usePaidLabel, professional, add));
+    content.push(element('div', {class: 'form-actions'}, kind, target, giftFields, quantity, laterLabel, usePaidLabel, professional, add));
 
     const discount = element('input', {inputmode: 'decimal', value: centsInput(sale.discount_cents), 'aria-label': 'Desconto em reais', class: 'clinic-qty'});
     const applyDiscount = button('Aplicar desconto', true);
@@ -131,18 +158,25 @@ function saleEditor(base, sale, model, products, signal, refresh) {
   if (open) {
     const creditUsed = sale.payments.filter((item) => item.method === 'saldo_cliente').reduce((total, item) => total + item.amount_cents, 0);
     const creditLeft = (sale.client_balance_cents ?? 0) - creditUsed;
-    const choices = creditLeft > 0 ? [...methods, ['saldo_cliente', `Saldo do cliente (${money(creditLeft)})`]] : methods;
+    const choices = [...methods, ['vale_presente', 'Vale-presente'], ...(creditLeft > 0 ? [['saldo_cliente', `Saldo do cliente (${money(creditLeft)})`]] : [])];
     const method = select(choices, {'aria-label': 'Forma de pagamento'}, 'pix');
     const amount = element('input', {inputmode: 'decimal', value: centsInput(Math.max(sale.due_cents, 0)), 'aria-label': 'Valor', class: 'clinic-qty'});
     const parcels = element('input', {type: 'number', min: 1, max: 24, value: 1, 'aria-label': 'Parcelas', class: 'clinic-qty'});
     const parcelsLabel = element('label', {class: 'check'}, parcels, 'parcela(s)');
-    const toggle = () => { parcelsLabel.hidden = !method.value.startsWith('credito'); };
+    const code = element('input', {maxlength: 8, placeholder: 'Código do vale', 'aria-label': 'Código do vale-presente', class: 'clinic-code'});
+    const toggle = () => { parcelsLabel.hidden = !method.value.startsWith('credito'); code.hidden = method.value !== 'vale_presente'; };
     method.addEventListener('change', toggle);
     toggle();
     const pay = button('Registrar pagamento');
-    pay.addEventListener('click', runAction(pay, status, () => change('/payments', 'POST', {method: method.value,
-      amount_cents: toCents(amount.value), installments: method.value.startsWith('credito') ? Number(parcels.value) : 1}, null,
-    {422: method.value === 'saldo_cliente' ? 'O valor passa do crédito do cliente ou do que falta pagar.' : 'O valor passa do que falta pagar.'})));
+    pay.addEventListener('click', runAction(pay, status, () => {
+      if (method.value === 'vale_presente' && code.value.trim().length !== 8) throw new UserMessage('Informe o código de 8 letras e números do vale.');
+      return change('/payments', 'POST', {method: method.value, amount_cents: toCents(amount.value),
+        installments: method.value.startsWith('credito') ? Number(parcels.value) : 1,
+        ...(method.value === 'vale_presente' ? {gift_card_code: code.value.trim().toUpperCase()} : {})}, null,
+      {404: 'Vale-presente não encontrado.', 409: 'Este vale está cancelado, vencido ou ainda não foi liberado.',
+        422: method.value === 'saldo_cliente' ? 'O valor passa do crédito do cliente ou do que falta pagar.'
+          : method.value === 'vale_presente' ? 'O valor passa do saldo do vale ou do que falta pagar.' : 'O valor passa do que falta pagar.'});
+    }));
     const close = button('Fechar comanda');
     close.addEventListener('click', runAction(close, status, () => change('/close', 'POST', undefined, 'Comanda fechada.',
       {409: 'Para fechar, inclua itens e registre pagamentos que somem o total. Confira também o estoque dos produtos.'})));
@@ -151,7 +185,7 @@ function saleEditor(base, sale, model, products, signal, refresh) {
       if (!window.confirm('Cancelar esta comanda? Itens e pagamentos lançados deixam de valer.')) return null;
       return change('/cancel', 'POST', undefined, 'Comanda cancelada.');
     }));
-    content.push(element('div', {class: 'form-actions'}, method, amount, parcelsLabel, pay),
+    content.push(element('div', {class: 'form-actions'}, method, code, amount, parcelsLabel, pay),
       element('div', {class: 'form-actions'}, close, cancel));
   }
   if (sale.status === 'closed' && sale.client_id) {
@@ -162,6 +196,7 @@ function saleEditor(base, sale, model, products, signal, refresh) {
     }));
     content.push(element('div', {class: 'form-actions'}, mail));
   }
+  if (sale.status === 'closed') content.push(await invoicePanel(base, sale, signal));
   content.push(status);
   const title = sale.status === 'open' ? 'Comanda aberta' : sale.status === 'closed' ? 'Comanda fechada' : 'Comanda cancelada';
   return panel(`${title}${sale.client_name ? ` · ${sale.client_name}` : ''}`, ...content);
@@ -218,7 +253,7 @@ export async function salesView(base, model, view, signal) {
     holder.replaceChildren(...[
       problem,
       cashPanel(cash),
-      current ? saleEditor(base, current, model, products, signal, refresh) : null,
+      current ? await saleEditor(base, current, model, products, signal, refresh) : null,
       panel('Comandas abertas',
         element('p', {class: 'muted'}, 'A comanda de um atendimento é aberta pelo botão "Comanda" na agenda. Para venda de produto ou pacote sem atendimento, abra uma comanda avulsa.'),
         list,
@@ -378,7 +413,8 @@ function reportPanel(report) {
       dateLabel(row.last_visit)]), 'Nenhum cliente inativo.'),
     element('h3', {}, 'Estoque para repor ou perto do vencimento'),
     table(['Produto', 'Saldo', 'Mínimo', 'Próx. validade'], [...new Map([...report.low_stock, ...report.expiring_stock].map((item) => [item.id, item])).values()]
-      .map((item) => [item.name, String(item.stock), String(item.min_stock), isoDay(item.next_expiry)]), 'Nada a repor.'));
+      .map((item) => [item.name, String(item.stock), String(item.min_stock), isoDay(item.next_expiry)]), 'Nada a repor.'),
+    reportExtras(report));
 }
 
 export async function financeView(base, signal) {

@@ -8,7 +8,8 @@ from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator, m
 
 from .fiscal_crypto import MAX_CERTIFICATE_BASE64, MAX_PASSWORD_BYTES
 
-ToolSlug = Literal["nfse", "nfse-consulta"]
+# "clinica": certificado e parâmetros da NFS-e por comanda do Clinic Manager.
+ToolSlug = Literal["nfse", "nfse-consulta", "clinica"]
 FiscalEnvironment = Literal["restrita", "producao"]
 CertificateStatus = Literal["ausente", "vigente", "a_vencer", "vencido", "a_vigorar"]
 

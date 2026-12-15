@@ -33,7 +33,7 @@ function table(headers, rows, emptyText) {
     element('tbody', {}, ...rows)));
 }
 
-async function download(path, filename, signal) {
+export async function download(path, filename, signal) {
   const blob = await api(path, {signal, responseType: 'blob', timeoutMs: 60000, detail: true});
   const url = URL.createObjectURL(blob);
   const anchor = element('a', {href: url, download: filename});
@@ -61,7 +61,8 @@ const group = (title, ...content) => element('fieldset', {class: 'nfse-fieldset'
 const NUMBER_FIELDS = ['simples_option', 'simples_regime', 'special_regime', 'iss_taxation', 'iss_retention',
   'ibscbs_final_consumer', 'ibscbs_destination'];
 
-function settingsForm(base, state, signal, onSaved) {
+// Também usado pelo Clinic Manager (nota por comanda), com outra dica para a descrição.
+export function settingsForm(base, state, signal, onSaved, {descriptionHint} = {}) {
   const s = {
     environment: 'restrita', dps_series: '1', simples_option: 1, simples_regime: 1, special_regime: 0, iss_taxation: 1,
     iss_retention: 1, approx_tax_mode: 'nao_informar', approx_tax_percent: '0', competence_rule: 'emissao',
@@ -103,7 +104,7 @@ function settingsForm(base, state, signal, onSaved) {
         text('Código NBS padrão', 'nbs_code', s.nbs_code, {inputmode: 'numeric', pattern: '[0-9]{9}', maxlength: 9},
           'Opcional. A coluna NBS da planilha tem prioridade.')),
       field('Descrição padrão do serviço', element('textarea', {name: 'service_description', rows: 3, maxlength: 1000}, s.service_description ?? ''),
-        'Use {mes_extenso}, {ano}, {nome_aluno}, {aluno}, {vencimento}, {tomador} ou {valor}. Exemplo: Referente a mensalidade escolar paga no mês de {mes_extenso}/{ano}.'),
+        descriptionHint ?? 'Use {mes_extenso}, {ano}, {nome_aluno}, {aluno}, {vencimento}, {tomador} ou {valor}. Exemplo: Referente a mensalidade escolar paga no mês de {mes_extenso}/{ano}.'),
       element('div', {class: 'nfse-grid'},
         choice('Competência da nota', 'competence_rule', [['emissao', 'Data da emissão (mês do recebimento)'], ['vencimento', 'Data de vencimento da planilha']], s.competence_rule,
           'Vale para o modelo CCP. No modelo genérico, a coluna competencia tem prioridade.'),
@@ -139,14 +140,14 @@ function settingsForm(base, state, signal, onSaved) {
   return form;
 }
 
-function counterForm(base, state, signal) {
+export function counterForm(base, state, signal, path = base + '/dps-counter') {
   const current = state.next_dps_number ?? 1;
   return actionForm([
     inputField('Próximo número da DPS', 'next_number', {type: 'number', min: current, step: 1, value: current, required: true},
       `A série ${state.settings?.dps_series ?? '1'} continua em ${current}. Aumente só se já usou estes números em outro sistema.`),
   ], 'Atualizar numeração', async (data) => {
     const next = Number(data.get('next_number'));
-    await api(base + '/dps-counter', {method: 'PUT', body: {next_number: next}, signal, detail: true});
+    await api(path, {method: 'PUT', body: {next_number: next}, signal, detail: true});
     state.next_dps_number = next;
     return 'Numeração atualizada.';
   });

@@ -294,3 +294,35 @@ def test_barber_bot_blocks_the_clinic_bot(wa: Clinic) -> None:
         wa.client.app.state.whatsapp = None
         with wa.platform.database.session(wa.platform.admin, "aal2", wa.tenant) as connection:
             Repository(connection).upsert_entitlement(wa.tenant, wa.barber_product, False, None, None)
+
+
+def test_segmented_campaign_goes_only_to_authorized_clients(wa: Clinic) -> None:
+    provision(wa)
+    team = setup_team(wa)  # cliente com WhatsApp autorizado
+    quiet = wa.post("/clients", {"full_name": "Sem Autorização", "phone": "(11) 97777-1212"}, wa.dani)
+    base = f"/api/v1/tenants/{wa.tenant}/clinic"
+    for offset, person in enumerate((team["client"], quiet)):
+        with wa.platform.owner.begin() as connection:
+            connection.execute(text("""INSERT INTO clinic_manager.appointments (tenant_id, kind, status, professional_id,
+                    procedure_id, client_id, starts_at, ends_at, price_cents, label, source, request_id, request_digest)
+                VALUES (:tenant, 'appointment', 'completed', :pro, :proc, :client, now() - make_interval(days => :ago),
+                        now() - make_interval(days => :ago) + interval '1 hour', 100, 'Limpeza', 'manual', :request,
+                        repeat('b', 64))"""),
+                {"tenant": wa.tenant, "pro": team["professional"]["id"], "proc": team["procedure"]["id"],
+                 "client": person["id"], "request": uuid4(), "ago": 100 + offset})
+    filters = {"did_procedure_ids": [team["procedure"]["id"]], "last_visit_min_days": 90}
+    who = {"X-Test-Actor": str(wa.dani)}
+    assert wa.client.post(f"{base}/campaigns/preview", headers=who, json={"filters": filters}).status_code == 403
+    preview = wa.client.post(f"{base}/campaigns/preview", headers=wa.who(wa.carol), json={"filters": filters}).json()
+    assert (preview["total"], preview["reachable"]) == (2, 1)
+    created = wa.client.post(f"{base}/campaigns", headers=wa.who(wa.carol), json={
+        "name": "Volta da limpeza", "message": "Oi {nome}, que tal agendar sua limpeza de pele?", "filters": filters})
+    assert created.status_code == 201, created.text
+    assert created.json()["total"] == 1
+    sent: list[dict] = []
+    bot = engine(wa, Script(), sent)
+    assert bot.notify(wa.tenant)["campanha"] == 1
+    assert sent[-1]["message"].startswith("Oi Maria, que tal agendar") and "SAIR" in sent[-1]["message"]
+    assert bot.notify(wa.tenant)["campanha"] == 0  # uma vez só
+    [campaign] = wa.client.get(f"{base}/campaigns", headers=wa.who(wa.carol)).json()
+    assert (campaign["status"], campaign["sent"], campaign["pending"]) == ("done", 1, 0)

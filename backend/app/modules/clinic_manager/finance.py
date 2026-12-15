@@ -25,6 +25,13 @@ from .finance_models import (
     commissions,
     share,
 )
+from .growth import (
+    drop_pending_gift_card,
+    gift_card_for_payment,
+    gift_card_item,
+    on_close,
+    subscription_item,
+)
 from .models import CLINIC_TZ
 from .records import packages_of, usable_package
 from .repository import ClinicRepository, Record
@@ -243,12 +250,12 @@ def sale_detail(repo: ClinicRepository, sale_id: UUID) -> Record:
     sale["items"] = _rows(repo, """
         SELECT item.id, item.kind, item.procedure_id, item.product_id, item.package_id, item.professional_id,
                person.name AS professional, item.description, item.quantity, item.unit_price_cents, item.commission_bp,
-               item.prepaid_sessions, item.session_package_id
+               item.prepaid_sessions, item.session_package_id, item.subscription_id, item.cycle_start, item.gift_card_id
         FROM clinic_manager.sale_items item
         LEFT JOIN clinic_manager.professionals person ON person.tenant_id = item.tenant_id AND person.id = item.professional_id
         WHERE item.tenant_id = :tenant AND item.sale_id = :sale ORDER BY item.created_at, item.id
     """, sale=sale_id)
-    sale["payments"] = _rows(repo, """SELECT id, method, installments, amount_cents, fee_bp, created_at
+    sale["payments"] = _rows(repo, """SELECT id, method, installments, amount_cents, fee_bp, gift_card_id, created_at
         FROM clinic_manager.sale_payments WHERE tenant_id = :tenant AND sale_id = :sale ORDER BY created_at, id""",
         sale=sale_id)
     gross = sum(item["quantity"] * item["unit_price_cents"] for item in sale["items"])
@@ -276,11 +283,14 @@ def _open_sale(repo: ClinicRepository, sale_id: UUID) -> Record:
 def _add_item(repo: ClinicRepository, sale_id: UUID, values: Record) -> None:
     repo.connection.execute(text("""
         INSERT INTO clinic_manager.sale_items (tenant_id, sale_id, kind, procedure_id, product_id, package_id,
-            professional_id, description, quantity, unit_price_cents, commission_bp, prepaid_sessions, session_package_id)
+            professional_id, description, quantity, unit_price_cents, commission_bp, prepaid_sessions, session_package_id,
+            subscription_id, cycle_start, gift_card_id)
         VALUES (:tenant, :sale, :kind, :procedure_id, :product_id, :package_id, :professional_id, :description,
-            :quantity, :unit_price_cents, :commission_bp, :prepaid_sessions, :session_package_id)
+            :quantity, :unit_price_cents, :commission_bp, :prepaid_sessions, :session_package_id,
+            :subscription_id, :cycle_start, :gift_card_id)
     """), {"tenant": repo.tenant, "sale": sale_id, "procedure_id": None, "product_id": None, "package_id": None,
-           "professional_id": None, "commission_bp": 0, "prepaid_sessions": 0, "session_package_id": None, **values})
+           "professional_id": None, "commission_bp": 0, "prepaid_sessions": 0, "session_package_id": None,
+           "subscription_id": None, "cycle_start": None, "gift_card_id": None, **values})
 
 
 def _session_from(repo: ClinicRepository, client_id: UUID | None, procedure_id: UUID, package_id: UUID | None,
@@ -395,6 +405,12 @@ def add_sale_item(tenant_id: UUID, sale_id: UUID, body: SaleItemInput, database:
                       else body.unit_price_cents,
                       # Comissão de produto: a do produto, se o vendedor for informado.
                       "commission_bp": product["commission_bp"] if body.professional_id else 0}
+        elif body.kind == "subscription":
+            values = subscription_item(repo, sale, body.subscription_id, body.cycle_start)
+        elif body.kind == "gift_card":
+            if body.gift_expires_on and body.gift_expires_on <= _today():
+                raise HTTPException(422, "A validade do vale-presente precisa ser futura.")
+            values = gift_card_item(repo, sale, body.gift_amount_cents, body.recipient_name, body.gift_expires_on)
         else:
             package = require(_row(repo, """SELECT package.id, package.client_id, package.price_cents, package.status,
                     package.sale_id, procedure.name FROM clinic_manager.packages package
@@ -424,8 +440,9 @@ def add_sale_item(tenant_id: UUID, sale_id: UUID, body: SaleItemInput, database:
 def remove_sale_item(tenant_id: UUID, sale_id: UUID, item_id: UUID, database: Data, identity: CurrentUser) -> dict:
     with clinic(database, identity, tenant_id) as repo:
         _open_sale(repo, sale_id)
-        require(_row(repo, "DELETE FROM clinic_manager.sale_items WHERE tenant_id = :tenant AND sale_id = :sale "
-                           "AND id = :id RETURNING id", sale=sale_id, id=item_id), "Item")
+        removed = require(_row(repo, "DELETE FROM clinic_manager.sale_items WHERE tenant_id = :tenant AND sale_id = :sale "
+                                     "AND id = :id RETURNING id, gift_card_id", sale=sale_id, id=item_id), "Item")
+        drop_pending_gift_card(repo, removed["gift_card_id"])
         return sale_detail(repo, sale_id)
 
 
@@ -449,7 +466,10 @@ def add_payment(tenant_id: UUID, sale_id: UUID, body: PaymentInput, database: Da
         if body.amount_cents > current["due_cents"]:
             raise HTTPException(422, "O pagamento passa do valor em aberto.")
         fee = 0
-        if body.method == "saldo_cliente":
+        card = None
+        if body.method == "vale_presente":
+            card = gift_card_for_payment(repo, body.gift_card_code, body.amount_cents)
+        elif body.method == "saldo_cliente":
             if not current["client_id"]:
                 raise HTTPException(422, "Escolha o cliente da comanda para usar o saldo dele.")
             available = balance(repo, current["client_id"]) - _credit_used(current)
@@ -458,10 +478,11 @@ def add_payment(tenant_id: UUID, sale_id: UUID, body: PaymentInput, database: Da
         else:
             fee = fees_of(repo)[body.method]
         repo.connection.execute(text("""
-            INSERT INTO clinic_manager.sale_payments (tenant_id, sale_id, method, installments, amount_cents, fee_bp)
-            VALUES (:tenant, :sale, :method, :installments, :amount, :fee)
+            INSERT INTO clinic_manager.sale_payments (tenant_id, sale_id, method, installments, amount_cents, fee_bp,
+                gift_card_id)
+            VALUES (:tenant, :sale, :method, :installments, :amount, :fee, :card)
         """), {"tenant": tenant_id, "sale": sale_id, "method": body.method, "installments": body.installments,
-               "amount": body.amount_cents, "fee": fee})
+               "amount": body.amount_cents, "fee": fee, "card": card})
         return sale_detail(repo, sale_id)
 
 
@@ -518,6 +539,7 @@ def close_sale(tenant_id: UUID, sale_id: UUID, database: Data, identity: Current
             if item["kind"] == "product":
                 take_stock(repo, item["product_id"], item["quantity"], "sale", sale_id=sale_id,
                            appointment_id=current["appointment_id"], reason="Venda na comanda")
+        on_close(repo, current)
         _row(repo, """UPDATE clinic_manager.sales SET status = 'closed', closed_at = now(), closed_by = :actor
                       WHERE tenant_id = :tenant AND id = :id RETURNING id""", id=sale_id, actor=repo.actor)
         return sale_detail(repo, sale_id)
@@ -653,6 +675,35 @@ def reports(tenant_id: UUID, database: Data, identity: CurrentUser,
             HAVING max(item.starts_at) < now() - interval '90 days'
                AND NOT bool_or(item.starts_at > now())
             ORDER BY max(item.starts_at) LIMIT 200""")
+        # Retorno: dos clientes atendidos no período, quantos voltaram ou já têm novo horário depois.
+        returning = _row(repo, """
+            WITH served AS (
+                SELECT client_id, max(starts_at) AS last_in_period FROM clinic_manager.appointments
+                WHERE tenant_id = :tenant AND status = 'completed' AND starts_at >= :lower AND starts_at < :upper
+                GROUP BY client_id
+            )
+            SELECT count(*) AS served,
+                   count(*) FILTER (WHERE EXISTS (
+                       SELECT FROM clinic_manager.appointments later WHERE later.tenant_id = :tenant
+                       AND later.client_id = served.client_id AND later.starts_at > served.last_in_period
+                       AND later.status IN ('scheduled', 'confirmed', 'checked_in', 'completed'))) AS came_back,
+                   count(*) FILTER (WHERE NOT EXISTS (
+                       SELECT FROM clinic_manager.appointments earlier WHERE earlier.tenant_id = :tenant
+                       AND earlier.client_id = served.client_id AND earlier.status = 'completed'
+                       AND earlier.starts_at < :lower)) AS first_timers
+            FROM served""", lower=lower, upper=upper)
+        # Mapa de calor: atendimentos (não cancelados) por dia da semana (0 = segunda) e hora local.
+        heatmap = _rows(repo, """
+            SELECT (extract(isodow FROM starts_at AT TIME ZONE 'America/Sao_Paulo')::int - 1) AS weekday,
+                   extract(hour FROM starts_at AT TIME ZONE 'America/Sao_Paulo')::int AS hour, count(*) AS total
+            FROM clinic_manager.appointments
+            WHERE tenant_id = :tenant AND kind = 'appointment' AND status <> 'cancelled'
+              AND starts_at >= :lower AND starts_at < :upper
+            GROUP BY 1, 2 ORDER BY 1, 2""", lower=lower, upper=upper)
+        origins = _rows(repo, """
+            SELECT coalesce(nullif(btrim(referral_source), ''), 'Não informado') AS source, count(*) AS clients
+            FROM clinic_manager.clients WHERE tenant_id = :tenant AND created_at >= :lower AND created_at < :upper
+            GROUP BY 1 ORDER BY 2 DESC LIMIT 30""", lower=lower, upper=upper)
         net = gross - discounts - fees
         commission_total = sum(entry["commission_cents"] for entry in by_professional.values())
         stock = products_of(repo)
@@ -668,6 +719,9 @@ def reports(tenant_id: UUID, database: Data, identity: CurrentUser,
             "agenda": agenda,
             "no_show_rate": round(agenda["no_show"] / agenda["total"], 4) if agenda["total"] else 0,
             "birthdays": birthdays, "inactive_clients": inactive,
+            "returning": {**returning, "rate": round(returning["came_back"] / returning["served"], 4)
+                          if returning["served"] else 0},
+            "heatmap": heatmap, "origins": origins,
             "low_stock": [item for item in stock if item["low_stock"]],
             "expiring_stock": [item for item in stock if item["expiring"]],
         }

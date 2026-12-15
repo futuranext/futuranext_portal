@@ -87,7 +87,15 @@ def fiscal_status(
             {"tenant_id": tenant_id, "tool_slug": tool_slug},
         )
         certificate = get_certificate(repo, tenant_id, tool_slug)
-        next_number = next_dps_number(repo.connection, tenant_id, settings) if tool_slug == "nfse" else None
+        next_number = None
+        if tool_slug == "nfse":
+            next_number = next_dps_number(repo.connection, tenant_id, settings)
+        elif tool_slug == "clinica" and isinstance(settings, dict) and settings.get("dps_series"):
+            next_number = int(repo.connection.scalar(
+                text("""SELECT next_number FROM clinic_manager.invoice_counters
+                        WHERE tenant_id = :tenant AND series = :series"""),
+                {"tenant": tenant_id, "series": settings["dps_series"]},
+            ) or 1)
         can_edit = repo.can_use_tool(tenant_id, tool_slug, write=True)
     return FiscalView(
         tool_slug=tool_slug,
@@ -110,7 +118,7 @@ def save_fiscal_settings(
 ):
     with tenant_repository(database, identity, tenant_id) as repo:
         require_tool(repo, tenant_id, tool_slug, write=True)
-        expected = EmissionSettings if tool_slug == "nfse" else ConsultationSettings
+        expected = EmissionSettings if tool_slug in ("nfse", "clinica") else ConsultationSettings
         if not isinstance(settings, expected):
             raise HTTPException(422, "Os campos não correspondem à ferramenta fiscal.")
         repo.connection.execute(

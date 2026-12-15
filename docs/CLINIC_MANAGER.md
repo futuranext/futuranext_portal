@@ -92,7 +92,21 @@ Funções comuns no mercado de gestão de clínicas de estética, organizadas pe
 
 - Pedido da LK (15/12/2026): o cliente compra sessões avulsas (ex.: 2 limpezas), faz uma hoje e deixa a outra paga. Na comanda, o item de procedimento tem "das quais para depois (pré-venda)"; ao fechar a comanda, essas sessões viram um crédito de sessões do cliente (pacote com `sale_id`, valor = sessões × preço do item), que não pode ser cobrado de novo.
 - Baixa automática: ao agendar, a sessão já paga (pacote ou pré-venda, a que vence primeiro) vem escolhida; ao abrir a comanda de um atendimento sem pacote, se o cliente tem sessão paga daquele procedimento ela é baixada (item com valor zero e `session_package_id`); ao incluir o procedimento à mão na comanda, a opção "usar sessão já paga" vem marcada. Cancelar a comanda devolve a sessão. O saldo de sessões soma atendimentos concluídos/faltas e baixas em comandas não canceladas.
-- Navegação em dois níveis (Agenda, Clientes, Caixa e estoque, WhatsApp, Cadastros, Configurações) e tela mais larga no portal. Agenda com visão de dia (grade de horários por profissional, expediente destacado, linha da hora atual, encaixes simultâneos lado a lado e detalhes num painel lateral), semana e mês.
+- Navegação em dois níveis (Agenda, Clientes, Caixa e estoque, Marketing, WhatsApp, Cadastros, Configurações) e tela mais larga no portal. Agenda com visão de dia (grade de horários por profissional, expediente destacado, linha da hora atual, encaixes simultâneos lado a lado e detalhes num painel lateral), semana e mês.
+
+### Marketing, fidelidade, duplicados e relatórios (implementada, `0032_clinic_growth`)
+
+- Clube de assinatura: planos (mensalidade + sessões por mês de cada procedimento, administrador) e assinaturas dos clientes (recepção). A mensalidade é um item da comanda ("Mensalidade do clube", uma por mês de referência); ao fechar, as sessões do mês viram pacote com `subscription_id`, valor rateado e validade no fim do mês. Pausar/cancelar não apaga sessões pagas.
+- Vale-presente: vendido na comanda (código de 8 caracteres, pendente até a comanda fechar), usado como forma de pagamento "Vale-presente" com o código, até o saldo; sem taxa. Cancelamento pelo administrador.
+- Cashback (programa de fidelidade): percentual e valor mínimo em Marketing › Fidelidade; ao fechar a comanda, credita no saldo do cliente o percentual do que foi pago (sem contar saldo do cliente e vale-presente).
+- Campanhas segmentadas pelo WhatsApp (administrador): filtros combinados (fez/nunca fez procedimentos, dias desde o último atendimento, mínimo de atendimentos, aniversário, origem, pacote ativo, sem horário futuro), prévia, envio gradual (10 por rodada do atendente) só para clientes com WhatsApp autorizado e sem "SAIR"; cancelável.
+- Cadastros repetidos (administrador): grupos por celular ou nome; a junção (`clinic_manager.merge_clients`) move agenda, prontuário, comandas, pacotes, saldo, assinaturas e conversas para o cadastro mantido, completa dados em branco e inativa o repetido.
+- Relatórios: taxa de retorno, mapa de calor de horários (dia da semana × hora) e origem dos novos clientes.
+
+### Nota fiscal por comanda (implementada, `0033_clinic_invoices`)
+
+- Configurações › Nota fiscal: certificado A1 e parâmetros próprios da ferramenta `clinica` (mesmo cofre e mesmos campos do Emissor Nacional; enviar o certificado exige verificação em duas etapas) e numeração própria da DPS (`clinic_manager.invoice_counters`; usar série diferente da ferramenta Emissor Nacional).
+- Na comanda fechada, "Emitir nota fiscal": só serviços (procedimentos, pacotes, mensalidades) com desconto rateado; tomador = cliente com CPF ou CPF/CNPJ informado. Sem resposta do Emissor Nacional a nota fica "Sem resposta" e a próxima tentativa consulta a DPS antes de reenviar. XML da NFS-e para download.
 
 ## 4. Configuração (fases 4 e 5)
 

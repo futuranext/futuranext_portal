@@ -11,7 +11,8 @@ from .models import Strict
 Method = Literal["dinheiro", "pix", "debito", "credito", "credito_parcelado", "outro"]
 METHODS: tuple[str, ...] = ("dinheiro", "pix", "debito", "credito", "credito_parcelado", "outro")
 # Pagamento com o crédito do cliente (saldo a favor): sem taxa, debitado do extrato ao fechar a comanda.
-PaymentMethod = Literal["dinheiro", "pix", "debito", "credito", "credito_parcelado", "outro", "saldo_cliente"]
+PaymentMethod = Literal["dinheiro", "pix", "debito", "credito", "credito_parcelado", "outro", "saldo_cliente",
+                        "vale_presente"]
 ExpenseCategory = Literal["aluguel", "pessoal", "produtos", "equipamentos", "marketing", "impostos", "servicos", "outros"]
 Reason = Annotated[str, StringConstraints(strip_whitespace=True, max_length=200)]
 
@@ -59,7 +60,7 @@ class SaleCreate(Strict):
 
 
 class SaleItemInput(Strict):
-    kind: Literal["procedure", "product", "package"]
+    kind: Literal["procedure", "product", "package", "subscription", "gift_card"]
     procedure_id: UUID | None = None
     product_id: UUID | None = None
     package_id: UUID | None = None
@@ -69,9 +70,23 @@ class SaleItemInput(Strict):
     # Pré-venda: quantas das sessões ficam pagas para depois. Baixa: sessão já paga (pacote ou pré-venda).
     prepaid_sessions: int = Field(0, ge=0, le=60)
     session_package_id: UUID | None = None
+    # Mensalidade do clube (mês de referência: o atual, se omitido) e vale-presente.
+    subscription_id: UUID | None = None
+    cycle_start: date | None = None
+    gift_amount_cents: int | None = Field(None, ge=100, le=99_999_999)
+    recipient_name: Annotated[str, StringConstraints(strip_whitespace=True, max_length=120)] = ""
+    gift_expires_on: date | None = None
 
     @model_validator(mode="after")
     def target(self):
+        if self.kind == "subscription":
+            if self.subscription_id is None or self.quantity != 1:
+                raise ValueError("Escolha a assinatura (uma mensalidade por item).")
+            return self
+        if self.kind == "gift_card":
+            if self.gift_amount_cents is None or self.quantity != 1:
+                raise ValueError("Informe o valor do vale-presente.")
+            return self
         if (self.prepaid_sessions or self.session_package_id) and self.kind != "procedure":
             raise ValueError("Pré-venda e sessão já paga valem só para procedimentos.")
         if self.prepaid_sessions > self.quantity:
@@ -90,6 +105,7 @@ class PaymentInput(Strict):
     method: PaymentMethod
     amount_cents: int = Field(ge=1, le=999_999_999)
     installments: int = Field(1, ge=1, le=24)
+    gift_card_code: Annotated[str, StringConstraints(strip_whitespace=True, max_length=20)] | None = None
 
     @model_validator(mode="after")
     def parcels(self):

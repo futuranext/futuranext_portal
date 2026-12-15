@@ -9,6 +9,7 @@ import {budgetsView, templatesPanel} from './records.js';
 import {communicationsPanel, financeView, salesView, stockView} from './finance.js';
 import {attendanceView, whatsappView} from './whatsapp.js';
 import {importView} from './import.js';
+import {campaignsView, clubView, duplicatesView, fiscalView, giftCardsView, loyaltyView} from './growth.js';
 import {agendaRange, today} from './common.js';
 
 export async function renderClinicManager(target, {tenant, signal, canEdit}) {
@@ -25,11 +26,13 @@ export async function renderClinicManager(target, {tenant, signal, canEdit}) {
   // Navegação em dois níveis: grupos no alto e as seções do grupo logo abaixo.
   const groups = [
     ['Agenda', [['agenda', 'Agenda']]],
-    ['Clientes', [['clients', 'Clientes'], ['budgets', 'Orçamentos']]],
+    ['Clientes', [['clients', 'Clientes'], ['budgets', 'Orçamentos'], ...(canEdit ? [['duplicates', 'Cadastros repetidos']] : [])]],
     ['Caixa e estoque', [['sales', 'Comandas e caixa'], ['stock', 'Estoque'], ...(canEdit ? [['finance', 'Financeiro']] : [])]],
+    ['Marketing', [['club', 'Clube de assinatura'], ['gifts', 'Vale-presente'],
+      ...(canEdit ? [['campaigns', 'Campanhas'], ['loyalty', 'Fidelidade (cashback)']] : [])]],
     ['WhatsApp', [['attendance', 'Conversas'], ['whatsapp', 'Conexão e atendente']]],
     ['Cadastros', [['procedures', 'Procedimentos'], ['team', 'Equipe e expediente'], ['structure', 'Salas e equipamentos']]],
-    ['Configurações', [['settings', 'Configurações'], ...(canEdit ? [['import', 'Importar dados']] : [])]],
+    ['Configurações', [['settings', 'Configurações'], ...(canEdit ? [['fiscal', 'Nota fiscal'], ['import', 'Importar dados']] : [])]],
   ];
   const groupOf = new Map(groups.flatMap(([name, items]) => items.map(([key]) => [key, name])));
   const remembered = new Map(groups.map(([name, items]) => [name, items[0][0]]));
@@ -109,6 +112,12 @@ export async function renderClinicManager(target, {tenant, signal, canEdit}) {
     else if (selected === 'team') body = teamView(model, canEdit, save, canEdit ? await api(`${base}/members`, {signal}).catch(() => []) : []);
     else if (selected === 'structure') body = structureView(model, canEdit, save);
     else if (selected === 'import') body = await importView(base, signal);
+    else if (selected === 'duplicates') body = await duplicatesView(base, signal);
+    else if (selected === 'club') body = await clubView(base, model, canEdit, signal);
+    else if (selected === 'gifts') body = await giftCardsView(base, canEdit, signal);
+    else if (selected === 'campaigns') body = await campaignsView(base, model, signal);
+    else if (selected === 'loyalty') body = await loyaltyView(base, signal);
+    else if (selected === 'fiscal') body = await fiscalView(base, tenant.id, signal, canEdit);
     else body = element('div', {class: 'stack'}, settingsView(model, canEdit, save), canEdit ? await templatesPanel(base, signal) : null,
       canEdit ? await communicationsPanel(base, signal) : null);
     if (signal?.aborted) return;
