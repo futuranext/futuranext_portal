@@ -83,6 +83,14 @@ const shortDay = new Intl.DateTimeFormat('pt-BR', {timeZone: 'UTC', weekday: 'sh
 const monthName = new Intl.DateTimeFormat('pt-BR', {timeZone: 'UTC', month: 'long', year: 'numeric'});
 const minutes = (text) => Number(text.slice(0, 2)) * 60 + Number(text.slice(3, 5));
 const PX = 1.3; // pixels por minuto na grade do dia
+// A política de segurança do site bloqueia o atributo style; medidas vão pelo CSSOM (node.style).
+function styled(node, css) {
+  for (const rule of css.split(';')) {
+    const at = rule.indexOf(':');
+    if (at > 0) node.style.setProperty(rule.slice(0, at).trim(), rule.slice(at + 1).trim());
+  }
+  return node;
+}
 
 // Painel lateral com os detalhes e as ações do atendimento.
 function openDrawer(item, model, view, save) {
@@ -145,25 +153,25 @@ function dayGrid(model, view, save, entries) {
   const height = (last - first) * PX;
   const top = (text) => (minutes(text) - first) * PX;
 
-  const ruler = element('div', {class: 'clinic-ruler', style: `height:${height}px`, 'aria-hidden': 'true'});
+  const ruler = styled(element('div', {class: 'clinic-ruler', 'aria-hidden': 'true'}), `height:${height}px`);
   for (let at = first; at < last; at += 60) {
-    ruler.append(element('span', {style: `top:${(at - first) * PX}px`}, `${String(at / 60).padStart(2, '0')}:00`));
+    ruler.append(styled(element('span', {}, `${String(at / 60).padStart(2, '0')}:00`), `top:${(at - first) * PX}px`));
   }
   const column = (title, mine, open) => {
-    const body = element('div', {class: 'clinic-track', style: `height:${height}px`});
+    const body = styled(element('div', {class: 'clinic-track'}), `height:${height}px`);
     for (const row of open) {
-      body.append(element('i', {class: 'clinic-open', style: `top:${top(row.opens_at)}px;height:${(minutes(row.closes_at) - minutes(row.opens_at)) * PX}px`}));
+      body.append(styled(element('i', {class: 'clinic-open'}), `top:${top(row.opens_at)}px;height:${(minutes(row.closes_at) - minutes(row.opens_at)) * PX}px`));
     }
-    for (let at = first; at < last; at += 60) body.append(element('i', {class: 'clinic-hourline', style: `top:${(at - first) * PX}px`}));
+    for (let at = first; at < last; at += 60) body.append(styled(element('i', {class: 'clinic-hourline'}), `top:${(at - first) * PX}px`));
     if (view.day === today()) {
       const now = local(new Date()).slice(11);
-      if (minutes(now) >= first && minutes(now) <= last) body.append(element('i', {class: 'clinic-now', style: `top:${top(now)}px`}));
+      if (minutes(now) >= first && minutes(now) <= last) body.append(styled(element('i', {class: 'clinic-now'}), `top:${top(now)}px`));
     }
     for (const {item, lane, of} of lanes(mine)) {
       const start = hour(item.starts_at);
       const end = local(item.ends_at).slice(0, 10) > view.day ? '24:00' : hour(item.ends_at);
       const size = Math.max((minutes(end) - minutes(start)) * PX, 26);
-      body.append(chip(item, model, view, save, {style: `top:${top(start)}px;height:${size}px;left:calc(${(lane / of) * 100}% + 2px);width:calc(${100 / of}% - 4px)`}));
+      body.append(styled(chip(item, model, view, save), `top:${top(start)}px;height:${size}px;left:calc(${(lane / of) * 100}% + 2px);width:calc(${100 / of}% - 4px)`));
     }
     return element('section', {class: 'clinic-daycol'}, element('h3', {}, title), body);
   };
