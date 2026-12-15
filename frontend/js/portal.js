@@ -147,13 +147,16 @@ async function scopedView(target, context, tenant, signal, message = null) {
     view === 'products' && !selectedTool ? api(`${base}/offers`, {signal}) : [],
     selectedTool ? null : api(`${base}/plan`, {signal}).catch(() => null),
   ]);
-  // O Barber Manager já inclui o WhatsApp (só a leitura do QR Code, na aba WhatsApp dele):
-  // a ferramenta WhatsApp avulsa, com webhook e chaves de API, não aparece para essas empresas.
-  const withBarber = allProducts.some(({slug}) => slug === 'barbearia');
-  const products = withBarber ? allProducts.filter(({slug}) => slug !== 'whatsapp') : allProducts;
-  const offers = withBarber ? allOffers.filter(({slug}) => slug !== 'whatsapp') : allOffers;
-  if (withBarber && selectedTool === 'whatsapp') {
-    location.replace(`${toolsPage}?ferramenta=barbearia#whatsapp`);
+  // Barber Manager e Clinic Manager já incluem o WhatsApp (só a leitura do QR Code, na aba WhatsApp
+  // deles; webhook e chave são criados pelo servidor): a ferramenta WhatsApp avulsa, com webhook e
+  // chaves de API, não aparece para essas empresas.
+  const owner = ['barbearia', 'clinica'].find((slug) => allProducts.some((product) => product.slug === slug));
+  const products = owner ? allProducts.filter(({slug}) => slug !== 'whatsapp') : allProducts;
+  const offers = owner ? allOffers.filter(({slug}) => slug !== 'whatsapp') : allOffers;
+  if (owner && selectedTool === 'whatsapp') {
+    // Link de aceite antigo (da ferramenta avulsa) continua valendo na clínica: o aceite é por empresa e usuário.
+    const hash = owner === 'clinica' && location.hash.startsWith('#aceite=') ? location.hash : '#whatsapp';
+    location.replace(`${toolsPage}?ferramenta=${owner}${hash}`);
     return;
   }
   const banner = plan ? planNotice(plan) : null;

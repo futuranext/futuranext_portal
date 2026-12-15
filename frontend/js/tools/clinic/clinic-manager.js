@@ -19,8 +19,9 @@ export async function renderClinicManager(target, {tenant, signal, canEdit}) {
   let model = await api(`${base}?${new URLSearchParams(rangeFor(view.day))}`, {signal});
   if (signal?.aborted) return;
 
-  // O link do e-mail de aceite do WhatsApp volta para esta tela com #aceite=...
-  let selected = location.hash.startsWith('#aceite=') ? 'whatsapp' : 'agenda';
+  // O link do e-mail de aceite do WhatsApp volta para esta tela com #aceite=...; #whatsapp vem da
+  // ferramenta WhatsApp avulsa, que não aparece para quem tem o Clinic Manager.
+  let selected = location.hash.startsWith('#aceite=') || location.hash === '#whatsapp' ? 'whatsapp' : 'agenda';
   const content = element('div', {class: 'stack'});
   const feedback = statusMessage();
   // Navegação em dois níveis: grupos no alto e as seções do grupo logo abaixo.
