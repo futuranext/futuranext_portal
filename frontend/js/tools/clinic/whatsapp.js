@@ -2,7 +2,7 @@
 // clínica), preferências do atendente automático e atendimentos (conversas).
 import {api, ApiError, resource} from '../../client.js';
 import {actionForm, button, checkField, element, field, inputField, notice, panel, runAction, statusMessage, UserMessage} from '../../ui.js';
-import {badge, dateLabel, formatPhone, hour, requestId, table} from './common.js';
+import {badge, dateLabel, formatPhone, hour, humanTag, requestId, table} from './common.js';
 
 const authorLabel = {cliente: 'Cliente', bot: 'Atendente automático', equipe: 'Equipe'};
 
@@ -82,6 +82,10 @@ export async function attendanceView(base, signal) {
       return 'Mensagem enviada.';
     });
     detail.replaceChildren(panel(`${conversation.name || formatPhone(conversation.phone)}`,
+      conversation.mode === 'human' && !conversation.opted_out
+        ? element('p', {class: 'clinic-human'}, humanTag(conversation.mode_reason),
+          element('span', {}, conversation.mode_reason ? ` Motivo: ${conversation.mode_reason}. O atendente automático não responde até alguém devolver a conversa.` : ' O atendente automático não responde até alguém devolver a conversa.'))
+        : null,
       element('p', {class: 'muted'}, `${formatPhone(conversation.phone)}${conversation.client_id ? ' · cliente cadastrado' : ' · sem cadastro'}`),
       conversation.opted_out ? notice('Este cliente pediu para não receber mensagens automáticas (SAIR).') : null,
       element('div', {class: 'form-actions'}, mode), status, messages, conversation.opted_out ? null : form));
@@ -95,7 +99,9 @@ export async function attendanceView(base, signal) {
       table(['Cliente', 'Última mensagem', 'Quando', 'Situação', ''], items.map((item) => {
         const show = button('Abrir', true);
         show.addEventListener('click', () => void open(item.phone));
-        const state = item.opted_out ? badge('Saiu', 'off') : item.mode === 'human' ? badge(item.mode_reason || 'Com a equipe', 'warn') : badge('Atendente automático', 'ok');
+        const state = item.opted_out ? badge('Saiu', 'off') : item.mode === 'human'
+          ? element('span', {class: 'clinic-human'}, humanTag(item.mode_reason), item.mode_reason ? element('small', {class: 'muted'}, item.mode_reason) : null)
+          : badge('Atendente automático', 'ok');
         return [element('strong', {}, item.name || formatPhone(item.phone)), (item.last_message || '').slice(0, 80),
           item.last_activity_at ? `${dateLabel(item.last_activity_at)} ${hour(item.last_activity_at)}` : '—', state, show];
       }), 'Nenhuma conversa ainda.')));

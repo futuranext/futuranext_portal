@@ -241,3 +241,11 @@ def test_old_time_is_refused_when_preparing(wa) -> None:
     deliver_new(wa, "Quero agora")
     assert run(bot, wa) == "replied"
     assert seen[-1].startswith("Não foi possível") and "Chame horarios" in seen[-1]
+
+
+def test_prompt_is_consultative_and_does_not_lead_with_prices() -> None:
+    from datetime import UTC, datetime
+
+    prompt = system_prompt("Clínica", {"greeting": "", "knowledge": ""}, {"name": "Ana"}, None, datetime.now(UTC))
+    assert "ATENDIMENTO CONSULTIVO" in prompt and "qual é a principal queixa e a região" in prompt
+    assert "Não informe valores por iniciativa própria" in prompt and "avaliação" in prompt

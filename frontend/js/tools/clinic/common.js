@@ -1,4 +1,5 @@
 // Utilitários exclusivos do Clinic Manager (não compartilhados com o Barber Manager).
+import {api} from '../../client.js';
 import {element} from '../../ui.js';
 
 export const timeZone = 'America/Sao_Paulo';
@@ -84,6 +85,23 @@ export function table(headers, rows, empty = 'Nada cadastrado ainda.') {
 
 export function badge(text, tone = '') {
   return element('span', {class: `clinic-badge ${tone}`.trim()}, text);
+}
+
+// Etiqueta de quem está com a equipe no WhatsApp (o atendente automático passou a conversa ou alguém assumiu).
+export function humanTag(reason) {
+  const tag = badge('Atendimento humano', 'human');
+  if (reason) tag.title = `Motivo: ${reason}`;
+  return tag;
+}
+
+// Conversas do WhatsApp com a equipe no comando (para as etiquetas); sem WhatsApp ou sem acesso, nenhuma.
+export async function humanConversations(base, signal) {
+  try {
+    const items = await api(`${base}/whatsapp/conversations`, {signal});
+    return items.filter((item) => item.mode === 'human' && !item.opted_out);
+  } catch {
+    return [];
+  }
 }
 
 // Formulário em <details>: abre para cadastrar ou editar sem sair da lista.

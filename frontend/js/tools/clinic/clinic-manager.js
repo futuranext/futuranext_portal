@@ -10,7 +10,7 @@ import {communicationsPanel, financeView, salesView, stockView} from './finance.
 import {attendanceView, whatsappView} from './whatsapp.js';
 import {importView} from './import.js';
 import {campaignsView, clubView, duplicatesView, fiscalView, giftCardsView, loyaltyView, relationshipView} from './growth.js';
-import {agendaRange, today} from './common.js';
+import {agendaRange, humanConversations, today} from './common.js';
 
 export async function renderClinicManager(target, {tenant, signal, canEdit}) {
   const base = `/tenants/${resource(tenant.id)}/clinic`;
@@ -53,13 +53,26 @@ export async function renderClinicManager(target, {tenant, signal, canEdit}) {
     primary.append(control);
     return [name, control];
   }));
+  // Quantas conversas do WhatsApp estão com a equipe: aparece no grupo WhatsApp e em Conversas.
+  let waiting = 0;
+  const counter = () => element('span', {class: 'clinic-nav-count', title: 'Conversas em atendimento humano'}, String(waiting));
+  const refreshWaiting = async () => {
+    const items = await humanConversations(base, signal);
+    if (signal?.aborted) return;
+    waiting = items.length;
+    drawNavigation();
+  };
   function drawNavigation() {
     const current = groupOf.get(selected);
-    for (const [name, control] of groupButtons) control.setAttribute('aria-current', name === current ? 'true' : 'false');
+    for (const [name, control] of groupButtons) {
+      control.setAttribute('aria-current', name === current ? 'true' : 'false');
+      control.replaceChildren(name, ...(name === 'WhatsApp' && waiting ? [counter()] : []));
+    }
     const items = groups.find(([name]) => name === current)[1];
     secondary.hidden = items.length < 2;
     secondary.replaceChildren(...items.map(([key, label]) => {
-      const control = element('button', {type: 'button', class: 'clinic-nav-section', 'aria-current': key === selected ? 'page' : 'false'}, label);
+      const control = element('button', {type: 'button', class: 'clinic-nav-section', 'aria-current': key === selected ? 'page' : 'false'},
+        label, ...(key === 'attendance' && waiting ? [counter()] : []));
       control.addEventListener('click', () => go(key));
       return control;
     }));
@@ -99,6 +112,7 @@ export async function renderClinicManager(target, {tenant, signal, canEdit}) {
 
   async function draw() {
     drawNavigation();
+    void refreshWaiting();
     const redraw = () => void draw();
     let body;
     if (selected === 'agenda') body = agendaView(base, model, view, signal, save, redraw, load);

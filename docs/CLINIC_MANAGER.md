@@ -191,3 +191,9 @@ Caso: a IA repetiu os horários de uma mensagem antiga (11:30 já em cima da hor
 
 Atendimentos de 30 min ficavam com ~40 px e cortavam o nome. A escala da grade do dia agora acompanha o atendimento mais curto do dia (48 px no mínimo para ele; entre 1,6 e 2,4 px por minuto, antes 1,3 fixo). O cartão mostra início–fim e até 3 linhas de cliente e procedimento.
 
+### Atendimento consultivo e etiqueta "Atendimento humano" (16/12/2026)
+
+Pedido da dona da KA Beauty Clinic: atendimento mais humanizado, sem mandar valor de cara.
+- Instruções da IA (seção ATENDIMENTO CONSULTIVO): diante de uma queixa (gordura localizada, flacidez, manchas…), acolher, perguntar a queixa principal e a região, citar até 3 tipos de tratamento sem preço e indicar uma avaliação com a profissional — agendando o procedimento com "avaliação" no nome, se existir, ou passando para a equipe com o motivo "Avaliação: queixa e região". Valores só quando o cliente pergunta (para queixa: depende da avaliação; procedimento já escolhido: informa). O resumo de confirmação mantém o valor. Quem já sabe o que quer agenda direto.
+- Etiqueta vermelha "Atendimento humano" (motivo no texto ao lado ou ao passar o mouse) em WhatsApp › Conversas (lista e conversa aberta) e em Clientes (lista e ficha), e contador de conversas com a equipe no grupo WhatsApp e em Conversas. Vem de `wa_contacts.mode = 'human'` (sem quem pediu para sair); some ao tocar em "Devolver ao atendente automático".
+

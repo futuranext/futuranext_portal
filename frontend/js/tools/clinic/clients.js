@@ -1,7 +1,7 @@
 // Clientes do Clinic Manager: busca, cadastro, consentimento de contato e histórico.
 import {api, resource} from '../../client.js';
 import {actionForm, button, checkField, definitionList, element, field, inputField, panel, select, UserMessage} from '../../ui.js';
-import {badge, dateLabel, formatPhone, hour, money, statusLabel, table, toCents} from './common.js';
+import {badge, dateLabel, formatPhone, hour, humanConversations, humanTag, money, statusLabel, table, toCents} from './common.js';
 import {budgetsPanel, clinicalPanel, packagesPanel} from './records.js';
 import {clientClubPanel} from './growth.js';
 
@@ -92,6 +92,14 @@ export async function clientsView(base, signal, save, model, canEdit) {
   const search = element('input', {type: 'search', placeholder: 'Nome, celular ou CPF', 'aria-label': 'Buscar cliente', maxlength: 80});
   let timer;
 
+  // Clientes com a conversa do WhatsApp na mão da equipe ganham a etiqueta "Atendimento humano".
+  let human = new Map();
+  const humanOf = (item) => human.get(item.id) ?? human.get(item.phone);
+  const refreshHuman = async () => {
+    const items = await humanConversations(base, signal);
+    human = new Map(items.flatMap((row) => [[row.client_id, row], [row.phone, row]]).filter(([key]) => key));
+  };
+
   async function open(id) {
     const item = await api(`${base}/clients/${resource(id)}`, {signal});
     if (signal?.aborted) return;
@@ -127,19 +135,25 @@ export async function clientsView(base, signal, save, model, canEdit) {
           await list();
           await open(item.id);
         })));
-    detail.replaceChildren(panel(item.full_name, nav, section));
+    const talk = humanOf(item);
+    detail.replaceChildren(panel(item.full_name,
+      talk ? element('p', {class: 'clinic-human'}, humanTag(talk.mode_reason),
+        element('span', {}, ' Conversa do WhatsApp com a equipe (aba WhatsApp › Conversas).')) : null,
+      nav, section));
     await show('history');
     detail.querySelector('h2')?.focus?.();
   }
 
   async function list() {
-    const items = await api(`${base}/clients?${new URLSearchParams({search: search.value.trim()})}`, {signal});
+    const [items] = await Promise.all([api(`${base}/clients?${new URLSearchParams({search: search.value.trim()})}`, {signal}),
+      refreshHuman()]);
     if (signal?.aborted) return;
     results.replaceChildren(table(['Cliente', 'Celular', 'Atendimentos', 'Último', 'Próximo', ''], items.map((item) => {
       const view = button('Abrir', true);
       view.addEventListener('click', () => void open(item.id));
       return [
-        element('strong', {}, item.full_name), formatPhone(item.phone) || '—',
+        humanOf(item) ? element('span', {class: 'clinic-human'}, element('strong', {}, item.full_name), humanTag(humanOf(item).mode_reason))
+          : element('strong', {}, item.full_name), formatPhone(item.phone) || '—',
         item.no_shows ? element('span', {}, `${item.visits} `, badge(`${item.no_shows} falta(s)`, 'warn')) : String(item.visits),
         item.last_visit ? dateLabel(item.last_visit) : '—', item.next_visit ? `${dateLabel(item.next_visit)} ${hour(item.next_visit)}` : '—', view,
       ];
