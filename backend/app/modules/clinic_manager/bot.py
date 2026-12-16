@@ -48,7 +48,7 @@ REFUSALS = ("Não foi possível", "O cliente ainda não respondeu", "Não há a�
 HANDOFF_TEXT = "Certo! Uma pessoa da nossa equipe vai continuar seu atendimento por aqui."
 AI_DOWN_TEXT = "Estamos com instabilidade no atendimento automático. Uma pessoa da equipe vai responder em breve."
 # Depois de tanto tempo sem mensagem do cliente, a conversa recomeça com a saudação.
-NEW_CONVERSATION = timedelta(hours=6)
+NEW_CONVERSATION = timedelta(hours=1)
 LIMIT_TEXT = "Uma pessoa da nossa equipe vai continuar seu atendimento por aqui em breve."
 AUDIO_TEXT = "(o cliente enviou um áudio, que não pode ser ouvido; peça para escrever)"
 MEDIA_TEXT = "(o cliente enviou uma imagem ou arquivo, que não pode ser visto)"
@@ -594,11 +594,23 @@ def with_greeting(greeting: str, reply: str) -> str:
     return f"{greeting}\n\n{rest}" if rest else greeting
 
 
-def starts_conversation(contact: Record, now: datetime) -> bool:
-    """Primeiro contato ou cliente voltando depois de um intervalo longo: nada foi enviado a ele nas últimas 6 h.
+# Mensagem que é só um cumprimento ("Oi", "Olá!", "Bom dia", "Oi, tudo bem?"): o cliente está começando a conversa.
+_ONLY_SALUTATION = re.compile(
+    r"^(?:oi+e?|ol[áa]+|opa|e a[íi]|hey|hello|bom dia|boa tarde|boa noite)"
+    r"(?:[\s,!.]+(?:tudo bem|td bem|tudo bom|como vai|bom dia|boa tarde|boa noite|pessoal|gente))?[\s!?.,]*$",
+    re.IGNORECASE)
+
+
+def only_salutation(messages: list[str]) -> bool:
+    texts = [str(item or "").strip() for item in messages if str(item or "").strip()]
+    return bool(texts) and all(_ONLY_SALUTATION.match(item) for item in texts)
+
+
+def starts_conversation(contact: Record, now: datetime, salutation: bool = False) -> bool:
+    """Primeiro contato ou cliente voltando depois de um intervalo longo: nada foi enviado a ele na última 1 h.
     Conta a última mensagem enviada (não a recebida), para a saudação não se perder quando a resposta é refeita."""
     previous = contact.get("last_outbound_at")
-    return previous is None or now - previous >= NEW_CONVERSATION
+    return salutation or previous is None or now - previous >= NEW_CONVERSATION
 
 
 def greeting_text(settings: Record, company: str, contact: Record, client: Record | None) -> str:
@@ -609,7 +621,8 @@ def greeting_text(settings: Record, company: str, contact: Record, client: Recor
     return re.sub(r"\s*,\s*([!?.])", r"\1", text_) if not first else text_
 
 
-def system_prompt(company: str, settings: Record, contact: Record, client: Record | None, now: datetime) -> str:
+def system_prompt(company: str, settings: Record, contact: Record, client: Record | None, now: datetime,
+                  salutation: bool = False) -> str:
     today = now.astimezone(CLINIC_TZ)
     who = (f"Cliente cadastrado: {client['social_name'] or client['full_name']}." if client
            else f"Cliente sem cadastro (nome no WhatsApp: {contact.get('name') or 'desconhecido'}).")
@@ -621,7 +634,7 @@ def system_prompt(company: str, settings: Record, contact: Record, client: Recor
                   "Se a última mensagem do cliente confirma isso (sim, pode, confirmo…), chame apenas confirmar, sem chamar "
                   "agendar de novo. Se ele quer mudar algo, prepare de novo com os dados novos.\n")
     greeting = ("\nInício de conversa: a saudação da clínica já é enviada automaticamente antes da sua resposta. "
-                "Não cumprimente de novo: responda direto ao que o cliente pediu.\n" if starts_conversation(contact, now)
+                "Não cumprimente de novo: responda direto ao que o cliente pediu.\n" if starts_conversation(contact, now, salutation)
                 else "\nConversa em andamento: não cumprimente de novo.\n")
     return f"""Você é o atendente virtual da clínica "{company}" no WhatsApp. Hoje é {local_day(today)} de {today.year}, \
 {today:%H:%M} (horário de Brasília). {who}
@@ -780,9 +793,10 @@ class Engine:
             return self._deliver(tenant_id, channel, phone, LIMIT_TEXT, key, ids, attempts, mode="human",
                                  mode_reason="Limite diário do atendente") or "limit"
 
+        salutation = only_salutation([item["text"] for item in items])
         turn = Turn(tenant_id, phone, contact, now, lambda: self.store(tenant_id), last_inbound=now)
         try:
-            reply = self._converse(turn, system_prompt(company, settings, contact, client, now), history)
+            reply = self._converse(turn, system_prompt(company, settings, contact, client, now, salutation), history)
         except AIUnavailable as error:
             if attempts < AI_ATTEMPTS:
                 with self.store(tenant_id) as store:
@@ -790,8 +804,8 @@ class Engine:
                 return "ai_retry"
             reply, turn.handoff = AI_DOWN_TEXT, "IA indisponível"
         reply = clean(reply) or HANDOFF_TEXT
-        if starts_conversation(contact, now) and reply != AI_DOWN_TEXT:
-            # Toda conversa nova (o aviso de instabilidade vai sozinho) (primeiro contato ou volta depois de 6 h) começa com a saudação da clínica.
+        if starts_conversation(contact, now, salutation) and reply != AI_DOWN_TEXT:
+            # Toda conversa nova (primeiro contato, só "Oi" ou volta depois de 1 h) começa; o aviso de instabilidade vai sozinho: com a saudação da clínica.
             reply = clean(with_greeting(greeting_text(settings, company, contact, client), reply))
         extra = {"mode": "human", "mode_reason": turn.handoff} if turn.handoff else {}
         result = self._deliver(tenant_id, channel, phone, reply, key, ids, attempts, **extra)

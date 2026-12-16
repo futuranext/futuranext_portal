@@ -165,6 +165,10 @@ def test_conversation_settings_texts_reach_the_assistant() -> None:
     # Voltou depois de um dia: cumprimenta de novo; mensagem recente: não repete.
     assert "Início de conversa" in prompt({"turns": 4, "last_outbound_at": now - timedelta(days=1)})
     assert "não repita a saudação" in prompt({"turns": 4, "last_outbound_at": now - timedelta(minutes=5)})
+    # Só "Oi" pouco depois da última resposta: o cliente recomeça, e a saudação volta.
+    from app.modules.barber_bot.prompt import only_salutation
+
+    assert only_salutation(["Oi"]) and not only_salutation(["Oi, quero cortar amanhã"])
 
 
 def test_greeting_opens_every_new_conversation() -> None:

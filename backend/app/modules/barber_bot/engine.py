@@ -20,7 +20,7 @@ from ..bot_channel import unseal
 from ..tool_flow import DEFAULT_REMINDER, DEFAULT_RESCUE, DEFAULT_RESUME
 from .availability import Busy, Window, free_starts
 from .llm import LLMProvider, LLMUnavailable, Transcriber, TranscriptionUnavailable
-from .prompt import fixed_values, starts_conversation, system_prompt, with_greeting
+from .prompt import fixed_values, only_salutation, starts_conversation, system_prompt, with_greeting
 from .sender import MediaUnavailable, SendFailed, fetch_audio, send_text
 from .store import TOOL, BotStore
 from .tools import Toolbox, Turn, local_day, local_time, minutes, money, render
@@ -222,7 +222,8 @@ class Engine:
         flow = profile["flow"]
         turn = Turn(tenant_id=tenant_id, phone=phone, number=int(contact["turns"]) + 1, now=now, flow=flow,
                     catalog=catalog, contact=dict(contact), open_store=lambda: self.store(tenant_id),
-                    first_event=min(ids), last_event=max(ids))
+                    first_event=min(ids), last_event=max(ids),
+                    salutation=only_salutation([item["text"] for item in items]))
         try:
             reply = self._converse(turn, profile.get("empresa") or "barbearia", history)
         except LLMUnavailable as error:
@@ -239,7 +240,7 @@ class Engine:
 
         reply = clean(reply)
         if starts_conversation(turn) and turn.transferred != "IA indisponível":
-            # Toda conversa nova (o aviso de instabilidade vai sozinho) (primeiro contato ou volta depois de 6 h) começa com a saudação da barbearia.
+            # Toda conversa nova (primeiro contato, só "Oi" ou volta depois de 1 h) começa; o aviso de instabilidade vai sozinho: com a saudação da barbearia.
             reply = clean(with_greeting(fixed_values(turn, profile.get("empresa") or "barbearia")["assistente.boas_vindas"],
                                         reply))
         try:

@@ -7,7 +7,7 @@ from ..agenda_models import AGENDA_TZ
 from .tools import WEEKDAYS, Turn, capabilities_of, minutes, money, render, shop_text
 
 # Depois de tanto tempo sem mensagem do cliente, a conversa recomeça com a saudação.
-NEW_CONVERSATION = timedelta(hours=6)
+NEW_CONVERSATION = timedelta(hours=1)
 
 EMOJIS = {
     "nenhum": "Não use emojis.",
@@ -54,11 +54,23 @@ def with_greeting(greeting: str, reply: str) -> str:
     return f"{greeting}\n\n{rest}" if rest else greeting
 
 
+# Mensagem que é só um cumprimento ("Oi", "Olá!", "Bom dia", "Oi, tudo bem?"): o cliente está começando a conversa.
+_ONLY_SALUTATION = re.compile(
+    r"^(?:oi+e?|ol[áa]+|opa|e a[íi]|hey|hello|bom dia|boa tarde|boa noite)"
+    r"(?:[\s,!.]+(?:tudo bem|td bem|tudo bom|como vai|bom dia|boa tarde|boa noite|pessoal|gente))?[\s!?.,]*$",
+    re.IGNORECASE)
+
+
+def only_salutation(messages: list[str]) -> bool:
+    texts = [str(item or "").strip() for item in messages if str(item or "").strip()]
+    return bool(texts) and all(_ONLY_SALUTATION.match(item) for item in texts)
+
+
 def starts_conversation(turn: Turn) -> bool:
-    """Primeiro contato ou cliente voltando depois de um intervalo longo: nada foi enviado a ele nas últimas 6 h.
+    """Primeiro contato ou cliente voltando depois de um intervalo longo: nada foi enviado a ele na última 1 h.
     Conta a última mensagem enviada (não a recebida), para a saudação não se perder quando a resposta é refeita."""
     contact = turn.contact
-    if not contact.get("turns"):
+    if not contact.get("turns") or turn.salutation:
         return True
     previous = contact.get("last_outbound_at")
     return previous is None or turn.now - previous >= NEW_CONVERSATION

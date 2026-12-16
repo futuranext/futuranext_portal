@@ -41,7 +41,7 @@ O Clinic Manager é a ferramenta da clínica no portal da FuturaNext. As abas fi
 
 ## WhatsApp e Atendimentos
 - Aba WhatsApp (administrador): aceite por e-mail, QR Code e conexão do número da clínica. Ao conectar, o atendente automático é integrado sozinho. Ali também se liga ou desliga o atendente, os lembretes, o convite a clientes sem retorno, a saudação e as informações da clínica para o atendente.
-- A saudação abre a primeira resposta de toda conversa nova: no primeiro contato e quando o cliente volta a escrever depois de 6 horas sem mensagem da clínica. Pode usar {cliente.nome} (primeiro nome) e {empresa.nome}. Sem saudação preenchida, vai "Olá! Aqui é o atendimento virtual da (nome da clínica).".
+- A saudação abre a primeira resposta de toda conversa nova: no primeiro contato, quando o cliente manda só um cumprimento ("Oi", "Bom dia"…) e quando volta a escrever depois de 1 hora sem mensagem da clínica. Pode usar {cliente.nome} (primeiro nome) e {empresa.nome}. Sem saudação preenchida, vai "Olá! Aqui é o atendimento virtual da (nome da clínica).".
 - O atendente automático informa procedimentos e preços, mostra horários, agenda, remarca e cancela sempre pedindo o "sim" do cliente. Ele não dá orientações de saúde: nesses casos passa a conversa para a equipe.
 - Aba Atendimentos: conversas com a equipe no comando aparecem primeiro. "Assumir a conversa" faz o atendente parar de responder aquele cliente; "Devolver ao atendente automático" volta. Responder pela tela também assume a conversa.
 - Se a empresa também usa o Barber Manager, o atendente da clínica não é ligado: cada empresa tem um WhatsApp e um atendente. Fale com o suporte.

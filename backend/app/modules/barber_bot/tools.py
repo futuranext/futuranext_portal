@@ -98,6 +98,8 @@ class Turn:
     last_event: int = 0
     transferred: str | None = None
     booked: list[str] = field(default_factory=list)
+    # O cliente só cumprimentou ("Oi"): começa conversa nova e recebe a saudação, mesmo pouco depois da última.
+    salutation: bool = False
 
     # --- Códigos curtos para a IA (S1, B1, P1); o backend guarda os UUIDs. -----------------------
 

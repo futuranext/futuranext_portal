@@ -318,7 +318,7 @@ As capacidades seguem o fluxo: sem `confirmar_agendamento` em nenhuma etapa, o b
 ## 13.4 Configuração de conversa e WhatsApp incluso (09/12/2026)
 
 - **Configuração de conversa vale para o atendente:** os textos dessa aba (saudação, confirmação, cancelamento, encaminhamento à equipe, perguntas frequentes) entram nas instruções da IA. Preenchido, cada texto vale no lugar do equivalente do Fluxo de conversação (saudação → `assistente.boas_vindas`, encaminhamento → `mensagens.transferencia`); a FAQ é somada à do fluxo. Vazio, vale o fluxo. Os números (antecedência, período máximo, antecedência de cancelamento) já eram usados.
-- **Saudação em conversa nova:** desde 16/12/2026 o próprio sistema (não a IA) coloca a saudação no início da primeira resposta do primeiro contato e de quando o cliente volta depois de 6 horas sem mensagem enviada a ele (`bot_contacts.last_outbound_at`, que não muda quando a resposta é refeita). O cumprimento curto da IA no começo é retirado para não duplicar; o aviso de instabilidade vai sem saudação. Sem texto configurado: "Olá! Aqui é o atendimento da …".
+- **Saudação em conversa nova:** desde 16/12/2026 o próprio sistema (não a IA) coloca a saudação no início da primeira resposta do primeiro contato e de quando o cliente volta depois de 1 hora sem mensagem enviada a ele (`bot_contacts.last_outbound_at`, que não muda quando a resposta é refeita). O cumprimento curto da IA no começo é retirado para não duplicar; o aviso de instabilidade vai sem saudação. Sem texto configurado: "Olá! Aqui é o atendimento da …".
 - **WhatsApp incluso:** empresas com Barber Manager não veem a ferramenta WhatsApp avulsa (webhook e chaves de API) nem a oferta dela; o link `?ferramenta=whatsapp` leva à aba WhatsApp do Barber Manager, que mostra só a conexão pelo QR Code. A API da ferramenta avulsa continua existindo para quem a contrata sozinha.
 
 ## 13.5 Relatório de ocupação (09/12/2026)
@@ -427,3 +427,7 @@ O iPhone não oferece a Fullscreen API para páginas. Sem a API, ou se o navegad
 ### Comanda em colunas (16/12/2026)
 
 A janela da comanda (agenda e painel) ficou mais larga e dividida em três colunas (dados e situação · serviços e produtos · pagamento), que viram uma só no celular. O título e o botão "Fechar" ficam presos no topo da janela, sempre visíveis, mesmo quando é preciso rolar.
+
+### Saudação também no "Oi" (16/12/2026)
+
+Mensagem que é só um cumprimento ("Oi", "Olá", "Bom dia", "Oi, tudo bem?") também conta como conversa nova (`only_salutation`), mesmo menos de 1 h depois da última resposta: a saudação abre a resposta. Caso: "Oi" 1h25 depois da última resposta recebeu só "Olá! Como posso te ajudar hoje?". O intervalo que abre conversa nova passou de 6 h para 1 h (pedido de 16/12/2026).
