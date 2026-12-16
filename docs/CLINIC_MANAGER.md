@@ -151,3 +151,10 @@ Publicar só com autorização. As fases 1 a 5 exigem backup, migrações `0024_
 ## 7. Sugestões futuras (não implementadas)
 
 - Módulo compartilhado de agenda (`agenda_models.AgendaSlug`) ainda aceita `clinica`; pode ser restringido a `barbearia` numa mudança separada do Barber Manager, se o responsável quiser.
+
+### Agendamento pelo WhatsApp que não se efetivava (16/12/2026)
+
+Caso: depois do "Sim" do cliente, o atendente respondeu "não consegui localizar o procedimento". Os códigos (id) de procedimento e profissional vêm das ferramentas e não ficam no histórico da conversa; numa mensagem seguinte a IA passou os nomes e `agendar`/`horarios` só aceitavam códigos. Agora:
+- `agendar` e `horarios` aceitam o código ou o nome (sem acento/maiúsculas; igual ou contido sem ambiguidade), só entre procedimentos ativos com agendamento pelo WhatsApp e profissionais que fazem o procedimento.
+- A ação preparada guarda o resumo, e as instruções da IA mostram "AÇÃO PREPARADA, AGUARDANDO O SIM DO CLIENTE" enquanto vale (30 min): com o sim, ela chama só `confirmar`.
+- O cadastro do cliente novo é criado só depois de o horário passar pelas verificações (antes era criado mesmo quando o agendamento era recusado).

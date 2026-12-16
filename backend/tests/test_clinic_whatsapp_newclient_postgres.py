@@ -70,3 +70,41 @@ def test_prompt_says_an_earlier_yes_does_not_count() -> None:
 
     prompt = system_prompt("Clínica", {"greeting": "", "knowledge": ""}, {"name": "Nicole"}, None, datetime.now(UTC))
     assert "Nunca chame confirmar na mesma resposta" in prompt and "sem dizer que houve erro" in prompt
+
+
+def test_booking_works_when_the_ai_only_has_the_names(wa) -> None:
+    """Caso de 16/12/2026: os códigos dos procedimentos não ficam no histórico; numa mensagem seguinte a IA chamou
+    agendar com os nomes ("microagulhamento") e recebeu "não encontrado". Agora o nome basta, e o "Sim" encontra a
+    ação preparada nas instruções."""
+    provision(wa)
+    team = setup_team(wa)
+    procedure, professional = team["procedure"], team["professional"]
+    wa.client.put(f"{wa.path()}/procedures/{procedure['id']}", headers=wa.who(wa.carol),
+                  json={**{key: procedure[key] for key in (
+                      "name", "category", "duration_minutes", "price_cents", "needs_room", "recommended_sessions",
+                      "session_interval_days")}, "online_booking": True, "professional_ids": [professional["id"]]})
+    chat, sent, seen = Script(), [], []
+    bot = engine(wa, chat, sent)
+    prompts = chat.prompts
+
+    def answer(messages):
+        seen.append(last_tool(messages))
+        return Reply("Confirma?", Usage("fake-model", 1, 1))
+
+    chat.steps = [call("horarios", {"procedimento_id": procedure["name"].upper(), "dia": team["day"].isoformat(),
+                                    "profissional_id": professional["name"]}), answer]
+    deliver_new(wa, "Quero horário")
+    assert run(bot, wa) == "replied"
+    slot = seen[-1][0]
+
+    chat.steps = [call("agendar", {"procedimento_id": procedure["name"].lower(), "profissional_id": professional["name"],
+                                   "inicio": slot["inicio"], "nome_cliente": "Nicole Kiemy Buso"}), answer]
+    deliver_new(wa, "Pode ser esse")
+    assert run(bot, wa) == "replied"
+    assert seen[-1].startswith("Preparado:")
+
+    chat.steps = [call("confirmar", {}), answer]
+    deliver_new(wa, "Sim")
+    assert run(bot, wa) == "replied"
+    assert "AÇÃO PREPARADA, AGUARDANDO O SIM DO CLIENTE" in prompts[-1] and procedure["name"] in prompts[-1]
+    assert seen[-1].startswith("Agendado:")

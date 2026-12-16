@@ -423,3 +423,7 @@ Pedido do usuário: no painel em tela cheia, navegar para outros dias; no horár
 ### Tela cheia no celular (16/12/2026)
 
 O iPhone não oferece a Fullscreen API para páginas. Sem a API, ou se o navegador recusar o pedido, "Tela cheia" aplica a classe `barber-kiosk` ao `.barber-panel` (fixo sobre a janela inteira, com áreas seguras do aparelho); "Sair da tela cheia" remove a classe. Com a API (computador, TV, Android), segue como antes.
+
+### Comanda em colunas (16/12/2026)
+
+A janela da comanda (agenda e painel) ficou mais larga e dividida em três colunas (dados e situação · serviços e produtos · pagamento), que viram uma só no celular. O título e o botão "Fechar" ficam presos no topo da janela, sempre visíveis, mesmo quando é preciso rolar.

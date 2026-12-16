@@ -287,30 +287,31 @@ export function comandaPanel(model, view, canEdit, save, close, {barber = false}
       if (typed && !phone) throw new UserMessage('Informe o telefone com DDD, por exemplo (11) 98888-7777.');
       return save(`${path}/client`, {method: 'PUT', body: {client_phone: phone}}, phone ? 'Telefone salvo.' : 'Telefone removido.');
     })) : null;
+  // Fechar fica no topo e sempre visível; as informações vão em colunas para caber na tela sem rolar.
   const closeButton = button('Fechar', true);
+  closeButton.classList.add('comanda-close');
   closeButton.addEventListener('click', close);
   const done = view.message ? element('p', {class: 'status-message success', role: 'status'}, view.message) : null;
-  const section = panel(`Comanda · ${slot.label}`, done,
+  const facts = definitionList([
+    ['Horário', describeTime(slot, localInput(slot.starts_at).slice(0, 10))],
+    ['Barbeiro', professional?.name ?? '—'], ['Serviço', service?.name ?? '—'],
+    ['Telefone', slot.client_phone ? formatPhone(slot.client_phone) : 'Não informado'],
+    ['Situação', slot.started_at && active ? `Em atendimento desde ${localInput(slot.started_at).slice(11, 16)}` : statusLabel[slot.status]],
+  ]);
+  const column = (...content) => element('div', {class: 'comanda-col'}, ...content);
+  const section = element('section', {class: 'panel comanda'},
+    element('div', {class: 'comanda-head'}, element('h2', {}, `Comanda · ${slot.label}`), closeButton),
+    done,
     blockedClient ? notice('Cliente bloqueado (aba Clientes). No WhatsApp ele é atendido pela equipe.', true) : null,
-    definitionList([
-      ['Horário', describeTime(slot, localInput(slot.starts_at).slice(0, 10))],
-      ['Barbeiro', professional?.name ?? '—'], ['Serviço', service?.name ?? '—'],
-      ['Telefone', slot.client_phone ? formatPhone(slot.client_phone) : 'Não informado'],
-      ['Situação', slot.started_at && active ? `Em atendimento desde ${localInput(slot.started_at).slice(11, 16)}` : statusLabel[slot.status]],
-    ]),
-    phoneForm,
-    element('h3', {}, 'Alterar situação'),
-    statusButtons.childElementCount ? statusButtons
-      : muted('Atendimento cancelado antes do horário. Para atender, crie um novo agendamento.'),
-    ...(servicesBlock ?? []),
-    element('h3', {}, 'Produtos consumidos'),
-    itemRows.length ? element('div', {class: 'stack compact'}, itemRows) : muted('Nenhum produto lançado.'),
-    addForm,
-    element('h3', {}, 'Pagamento'),
-    definitionList(totals), payment, undo,
     feedback,
-    element('div', {class: 'form-actions'}, closeButton));
-  section.classList.add('comanda');
+    element('div', {class: 'comanda-columns'},
+      column(facts, phoneForm, element('h3', {}, 'Alterar situação'),
+        statusButtons.childElementCount ? statusButtons
+          : muted('Atendimento cancelado antes do horário. Para atender, crie um novo agendamento.')),
+      column(...(servicesBlock ?? []), element('h3', {}, 'Produtos consumidos'),
+        itemRows.length ? element('div', {class: 'stack compact'}, itemRows) : muted('Nenhum produto lançado.'),
+        addForm),
+      column(element('h3', {}, 'Pagamento'), definitionList(totals), payment, undo)));
   return section;
 }
 

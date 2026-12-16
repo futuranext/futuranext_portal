@@ -192,7 +192,19 @@ body.wide-tool .workspace-wrap { width: min(100% - 2rem, 112rem); }
 
 /* Comanda do atendimento */
 .comanda { border: 2px solid var(--green-dark); }
-.comanda-dialog { width: min(46rem, calc(100vw - 2rem)); max-height: calc(100vh - 2rem); padding: 0; border: 0; border-radius: 12px; background: transparent; overflow: auto; }
+.comanda-dialog { width: min(78rem, calc(100vw - 2rem)); max-height: calc(100vh - 2rem); padding: 0; border: 0; border-radius: 12px; background: transparent; overflow: auto; }
+/* Comanda em colunas, com o título e o Fechar presos no topo enquanto rola. */
+.comanda { gap: .75rem; padding-top: 0; }
+.comanda-head { position: sticky; top: 0; z-index: 3; display: flex; align-items: center; justify-content: space-between; gap: .75rem; padding: clamp(.8rem, 2vw, 1.1rem) 0 .6rem; background: #fff; border-bottom: 1px solid var(--border); }
+.comanda-head h2 { margin: 0; font-size: clamp(1.1rem, 1.6vw, 1.35rem); overflow-wrap: anywhere; }
+.comanda-close { flex: none; }
+.comanda-columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr)); gap: .9rem 1.6rem; align-items: start; }
+.comanda-col { display: grid; gap: .55rem; align-content: start; min-width: 0; }
+.comanda .details { gap: .25rem; }
+.comanda .details > div { grid-template-columns: 6.5rem 1fr; padding-top: .3rem; }
+.comanda form.stack { gap: .5rem; }
+.comanda .form-actions { gap: .45rem; }
+.comanda .form-actions .button { min-height: 2.4rem; padding: .35rem .8rem; }
 .comanda-dialog::backdrop { background: rgb(15 23 20 / .55); }
 .comanda-dialog > .comanda { margin: 0; box-shadow: 0 18px 48px rgb(0 0 0 / .3); }
 .comanda h3 { margin: .6rem 0 0; font-size: 1.02rem; }

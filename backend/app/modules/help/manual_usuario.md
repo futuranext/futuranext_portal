@@ -203,6 +203,7 @@ Mostra horário, barbeiro, serviço, telefone e situação. Usuários e administ
 - **Comanda pelo painel**: toque num horário da lista, ou em "Comanda / finalizar" no atendimento em andamento, para abrir a comanda: situação, serviços extras, produtos e pagamento. "Registrar pagamento e concluir" encerra o atendimento e libera o barbeiro no painel.
 - **Outros dias**: "◀ Dia anterior", "Hoje" e "Próximo dia ▶" mostram a agenda inteira de cada barbeiro no dia escolhido (também em tela cheia). Sem ninguém mexer por 3 minutos, o painel volta sozinho para hoje.
 - Clique em "Tela cheia" para esconder o resto do portal. Endereço para abrir direto no painel: a página da ferramenta com "#painel" no fim (ex.: a página do Barber Manager + #painel).
+- A comanda abre numa janela em colunas (dados e situação, serviços e produtos, pagamento), com o botão "Fechar" sempre no topo.
 - No iPhone, o navegador não permite tela cheia de verdade: o painel passa a ocupar toda a janela do navegador (a barra de endereço pode continuar visível). Use "Sair da tela cheia" para voltar.
 - No tablet Android, o app Fully Kiosk Browser deixa o aparelho só no painel; no iPad, use o Acesso Guiado. Recomenda-se um usuário comum (não administrador) para o aparelho.
 
