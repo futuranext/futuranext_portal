@@ -420,3 +420,6 @@ Pedido do usuário: no painel em tela cheia, navegar para outros dias; no horár
 - **Painel**: hoje, cada cartão mostra "Atendendo X desde… até…" com "Comanda / finalizar", ou "X chegou?" com "Iniciar atendimento" e "Aguardar mais 10 minutos" e, depois da espera, "Registrar falta" (duas etapas, sem `confirm()` para não sair da tela cheia); tocar num horário abre a comanda numa janela sobre o painel. "◀ Dia anterior / Hoje / Próximo dia ▶" mostram a agenda inteira do dia escolhido; sem toque por 3 min o painel volta para hoje. A comanda é a mesma da aba Agenda (`comandaPanel`, exportada), com o botão "Iniciar atendimento" e a seção "Serviços".
 - Testes: `backend/tests/test_barber_attendance_postgres.py`.
 
+### Tela cheia no celular (16/12/2026)
+
+O iPhone não oferece a Fullscreen API para páginas. Sem a API, ou se o navegador recusar o pedido, "Tela cheia" aplica a classe `barber-kiosk` ao `.barber-panel` (fixo sobre a janela inteira, com áreas seguras do aparelho); "Sair da tela cheia" remove a classe. Com a API (computador, TV, Android), segue como antes.

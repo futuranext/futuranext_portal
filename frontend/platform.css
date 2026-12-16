@@ -501,6 +501,9 @@ body.wide-tool .workspace-layout { grid-template-columns: 10rem minmax(0, 1fr); 
 .queue-row .field { min-width: 12rem; }
 .barber-panel { display: grid; gap: clamp(.75rem, 1.2vw, 1.25rem); padding: clamp(.75rem, 1.5vw, 1.5rem); border-radius: var(--radius); background: var(--navy); color: #fff; }
 .barber-panel:fullscreen { border-radius: 0; min-height: 100vh; align-content: start; overflow-y: auto; }
+/* Celular (iPhone) sem tela cheia de página: o painel cobre a janela do navegador. */
+html.barber-kiosk-open, html.barber-kiosk-open body { overflow: hidden; }
+.barber-panel.barber-kiosk { position: fixed; inset: 0; z-index: 900; border-radius: 0; align-content: start; overflow-y: auto; -webkit-overflow-scrolling: touch; padding: max(.75rem, env(safe-area-inset-top)) max(.75rem, env(safe-area-inset-right)) max(.75rem, env(safe-area-inset-bottom)) max(.75rem, env(safe-area-inset-left)); }
 .barber-panel-head { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1.5rem; }
 .barber-panel-head > div { flex: 1 1 auto; }
 .barber-panel-head h2 { color: #fff; font-size: clamp(1.3rem, 2.1vw, 2.2rem); }

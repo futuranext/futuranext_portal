@@ -323,13 +323,34 @@ export async function renderPanel(holder, {base, signal, companyName = '', canEd
   const feedback = statusMessage();
   feedback.classList.add('barber-panel-feedback');
   const fullscreen = button('Tela cheia', true);
-  fullscreen.addEventListener('click', () => {
-    if (document.fullscreenElement) void document.exitFullscreen();
-    else void board.requestFullscreen?.().catch(() => {});
+  // iPhone (Safari e Chrome no iOS) não permite tela cheia de uma página: no lugar, o painel cobre a
+  // janela inteira do navegador (classe barber-kiosk). Vale o mesmo se o navegador recusar o pedido.
+  let pseudo = false;
+  const nativeActive = () => (document.fullscreenElement ?? document.webkitFullscreenElement) === board;
+  const exitNative = () => void (document.exitFullscreen ?? document.webkitExitFullscreen)?.call(document);
+  const syncLabel = () => {
+    fullscreen.textContent = pseudo || nativeActive() ? 'Sair da tela cheia' : 'Tela cheia';
+  };
+  const setPseudo = (on) => {
+    pseudo = on;
+    board.classList.toggle('barber-kiosk', on);
+    document.documentElement.classList.toggle('barber-kiosk-open', on);
+    syncLabel();
+  };
+  fullscreen.addEventListener('click', async () => {
+    if (pseudo) { setPseudo(false); return; }
+    if (nativeActive()) { exitNative(); return; }
+    const request = board.requestFullscreen ?? board.webkitRequestFullscreen;
+    try {
+      if (!request) throw new Error('sem suporte');
+      await request.call(board);
+      if (!nativeActive()) setTimeout(() => { if (!nativeActive()) setPseudo(true); }, 300);
+    } catch {
+      setPseudo(true);
+    }
   });
-  document.addEventListener('fullscreenchange', () => {
-    fullscreen.textContent = document.fullscreenElement ? 'Sair da tela cheia' : 'Tela cheia';
-  }, {signal});
+  document.addEventListener('fullscreenchange', syncLabel, {signal});
+  document.addEventListener('webkitfullscreenchange', syncLabel, {signal});
 
   let viewDay = todayLocal();
   let lastTouch = Date.now();
@@ -500,6 +521,7 @@ export async function renderPanel(holder, {base, signal, companyName = '', canEd
     clearInterval(ticker);
     if (dialog.open) dialog.close();
     void wakeLock?.release().catch(() => {});
-    if (document.fullscreenElement === board) void document.exitFullscreen();
+    document.documentElement.classList.remove('barber-kiosk-open');
+    if (nativeActive()) exitNative();
   });
 }
