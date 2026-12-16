@@ -171,3 +171,11 @@ Caso (10:21): o cliente precisou dizer "sim" três vezes e, no fim, a IA escreve
 - Se a gravação for recusada (horário ocupado, em cima da hora), a IA explica e oferece outra opção.
 - Regras da IA: chamar agendar antes de mostrar o resumo, perguntar uma vez só e nunca dizer "agendado/confirmado" sem a ferramenta.
 
+### Conferência das respostas do atendente (16/12/2026, 10:40)
+
+Caso: com o fluxo de confirmação única no ar, a IA (gpt-4o-mini) ainda escreveu "preparado" e "confirmado" sem chamar nenhuma ferramenta (log só com `clinic_bot_replied`, `changed: []`, sem `tool_ok`/`tool_refused`). Agora, antes de enviar:
+- resposta que pede confirmação sem ação preparada (nesta resposta ou ainda válida) volta para a IA uma vez com a correção "[sistema] … chame agendar agora" (`clinic_bot_reply_corrected`, `problem=unprepared`);
+- resposta que diz "está agendado/confirmado/cancelado" sem a ferramenta ter gravado volta uma vez (`problem=claimed`); se insistir, não é enviada: o cliente recebe "não consegui concluir o agendamento por aqui…" e a conversa passa para a equipe (`clinic_bot_reply_blocked`);
+- cada ferramenta usada vai para o log (`clinic_bot_tool_ok` / `clinic_bot_tool_refused`, só o nome e o motivo fixo);
+- recusa na hora de gravar o "sim" (horário ocupado, sala, prazo) é explicada pela IA com o motivo do sistema.
+

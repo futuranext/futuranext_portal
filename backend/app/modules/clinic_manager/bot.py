@@ -45,6 +45,14 @@ PENDING_TTL = timedelta(minutes=30)
 # Respostas de recusa das ferramentas que vão para o log (para diagnosticar agendamentos que não aconteceram).
 REFUSALS = ("Não foi possível", "O cliente ainda não respondeu", "Não há ação preparada", "Argumentos inválidos",
             "Ferramenta ou argumentos", "Horário inválido", "Procedimento ou profissional", "Procedimento não encontrado")
+CORRECTIONS = {
+    "claimed": ("[sistema] Nada foi gravado: você não chamou confirmar. Se o cliente já disse sim ao resumo, chame "
+                "agendar (ou remarcar/cancelar) com os dados e depois confirmar agora; se ainda não disse, chame agendar "
+                "e pergunte. Não diga que está agendado sem a ferramenta confirmar responder."),
+    "unprepared": ("[sistema] Você pediu confirmação sem preparar a ação. Chame agendar (ou remarcar/cancelar) agora "
+                   "com procedimento, profissional e horário (use procedimentos/horarios para pegar os códigos) e só "
+                   "então mostre o resumo e pergunte."),
+}
 HANDOFF_TEXT = "Certo! Uma pessoa da nossa equipe vai continuar seu atendimento por aqui."
 AI_DOWN_TEXT = "Estamos com instabilidade no atendimento automático. Uma pessoa da equipe vai responder em breve."
 # Depois de tanto tempo sem mensagem do cliente, a conversa recomeça com a saudação.
@@ -279,6 +287,10 @@ class Turn:
     changed: list[str] = field(default_factory=list)
     # O cliente respondeu "sim" logo depois de uma pergunta de confirmação do atendente: vale como o sim pedido.
     agreed: bool = False
+    # Uma ação foi preparada (agendar, remarcar, cancelar) nesta resposta.
+    prepared: bool = False
+    # O "sim" tentou gravar e foi recusado (motivo do sistema), para a IA explicar.
+    note: str = ""
 
 
 class Tools:
@@ -305,6 +317,8 @@ class Tools:
         if isinstance(result, str) and result.startswith(REFUSALS):
             # Só o nome da ferramenta e o motivo (textos fixos do sistema): sem telefone, nome ou dados do cliente.
             log("tool_refused", tenant=self.turn.tenant, tool=name, reason=result.split(".")[0][:90])
+        else:
+            log("tool_ok", tenant=self.turn.tenant, tool=name)
         return json.dumps(result, ensure_ascii=False, default=str) if not isinstance(result, str) else result
 
     # Consulta ---------------------------------------------------------------------------------
@@ -418,6 +432,7 @@ class Tools:
             state = dict(store.contact(self.turn.phone)["state"] or {})
             state["pendente"] = {**action, "resumo": summary[:300], "criado": self.turn.now.isoformat()}
             store.update_contact(self.turn.phone, state=state)
+        self.turn.prepared = True
         return f"Preparado: {summary}. Pergunte ao cliente se confirma; só depois do sim chame confirmar."
 
     def t_agendar(self, procedimento_id: str, profissional_id: str, inicio: str, nome_cliente: str = "") -> str:
@@ -626,6 +641,14 @@ def affirmative(messages: list[str]) -> bool:
     return any(word in _YES for word in words) and all(word in _YES_FILLER for word in words)
 
 
+_CLAIMS_DONE = re.compile(r"\b(?:est[áa]|foi|ficou|fica|t[áa])\s+(?:confirmad|agendad|marcad|remarcad|cancelad)"
+                          r"|\bagendamento (?:confirmado|realizado|feito)|\bagendado com sucesso", re.IGNORECASE)
+
+
+def claims_done(message: str | None) -> bool:
+    return bool(_CLAIMS_DONE.search(str(message or "")))
+
+
 def asked_to_confirm(message: str | None) -> bool:
     folded = _folded(message)
     return "?" in str(message or "") and any(word in folded for word in ("confirma", "posso agendar", "pode ser", "deseja agendar"))
@@ -831,7 +854,11 @@ class Engine:
             log("confirmed", tenant=tenant_id, changed=turn.changed)
             return self._deliver(tenant_id, channel, phone, receipt, key, ids, attempts) or "replied"
         try:
-            reply = self._converse(turn, system_prompt(company, settings, contact, client, now, salutation), history)
+            prompt = system_prompt(company, settings, contact, client, now, salutation)
+            if turn.note:
+                prompt += (f"\nO cliente disse sim e o sistema tentou gravar, mas recusou: {turn.note} Nada foi gravado. "
+                           "Explique com calma e ofereça outro horário.\n")
+            reply = self._converse(turn, prompt, history)
         except AIUnavailable as error:
             if attempts < AI_ATTEMPTS:
                 with self.store(tenant_id) as store:
@@ -850,13 +877,28 @@ class Engine:
         return "transferred" if turn.handoff else "replied"
 
     @staticmethod
+    def _unbacked(turn: Turn, text_: str | None) -> str | None:
+        """Resposta que afirma ou pede algo que as ferramentas não fizeram nesta resposta."""
+        if claims_done(text_) and not turn.changed:
+            return "claimed"
+        if asked_to_confirm(text_) and not turn.prepared and not turn.changed:
+            pending = (turn.contact.get("state") or {}).get("pendente") or {}
+            created = pending.get("criado")
+            if not created or turn.now - datetime.fromisoformat(created) > PENDING_TTL:
+                return "unprepared"
+        return None
+
+    @staticmethod
     def _confirm_now(turn: Turn, contact: Record) -> str | None:
         pending = (contact.get("state") or {}).get("pendente") or {}
         created = pending.get("criado")
         if not created or turn.now - datetime.fromisoformat(created) > PENDING_TTL:
             return None
-        result = Tools(turn).t_confirmar()
+        # Pelo run: recusas do sistema (horário ocupado, sala, prazo) voltam como texto e vão para o log.
+        result = Tools(turn).run("confirmar", {})
         if not turn.changed:
+            if result.startswith("Não foi possível"):
+                turn.note = result[:300]
             return None
         if result.startswith("Agendado: "):
             return (f"Pronto, agendamento confirmado! {result.removeprefix('Agendado: ')}\n\n"
@@ -867,6 +909,7 @@ class Engine:
             return "Pronto, o agendamento foi cancelado. Se quiser marcar outro horário, é só me avisar."
         # Recusado na hora de gravar (horário ocupado, em cima da hora…): a IA explica e oferece outra opção.
         turn.changed.clear()
+        turn.note = result[:300]
         return None
 
     def _converse(self, turn: Turn, prompt: str, history: list[Record]) -> str:
@@ -876,6 +919,7 @@ class Engine:
             messages.append({"role": role, "content": row["body"] if row["author"] != "equipe"
                              else f"[equipe da clínica] {row['body']}"})
         tools = Tools(turn)
+        corrected = False
         for _ in range(MAX_ROUNDS):
             try:
                 reply = self.chat.complete(messages, TOOLS)
@@ -887,6 +931,20 @@ class Engine:
             with turn.store() as store:
                 store.record_usage(reply.usage)
             if not reply.tool_calls:
+                problem = self._unbacked(turn, reply.text)
+                if problem and not corrected:
+                    # A IA escreveu sem usar a ferramenta: devolve com a correção (uma vez) antes de enviar.
+                    corrected = True
+                    log("reply_corrected", tenant=turn.tenant, problem=problem)
+                    messages.append({"role": "assistant", "content": reply.text or ""})
+                    messages.append({"role": "system", "content": CORRECTIONS[problem]})
+                    continue
+                if problem == "claimed":
+                    # Ainda dizendo que gravou sem gravar: não envia uma confirmação falsa; a equipe conclui.
+                    log("reply_blocked", tenant=turn.tenant)
+                    turn.handoff = "Agendamento não concluído pelo atendente"
+                    return ("Desculpe, não consegui concluir o agendamento por aqui. Uma pessoa da nossa equipe vai "
+                            "confirmar seu horário em instantes.")
                 return reply.text
             messages.append(reply.raw)
             for call in reply.tool_calls:

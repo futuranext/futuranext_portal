@@ -39,7 +39,8 @@ def test_new_client_gives_the_name_and_books_after_the_yes(wa) -> None:
 
     def answer(messages):
         seen.append(last_tool(messages))
-        return Reply("Confirma?", Usage("fake-model", 1, 1))
+        prepared = isinstance(seen[-1], str) and seen[-1].startswith(("Preparado", "O cliente ainda"))
+        return Reply("Confirma?" if prepared else "Qual horário prefere?", Usage("fake-model", 1, 1))
 
     # Com o nome em mãos a IA prepara e já tenta confirmar na mesma resposta: recusado sem gravar,
     # com a orientação de perguntar (e sem tratar como erro).
@@ -91,7 +92,8 @@ def test_booking_works_when_the_ai_only_has_the_names(wa) -> None:
 
     def answer(messages):
         seen.append(last_tool(messages))
-        return Reply("Confirma?", Usage("fake-model", 1, 1))
+        prepared = isinstance(seen[-1], str) and seen[-1].startswith(("Preparado", "O cliente ainda"))
+        return Reply("Confirma?" if prepared else "Qual horário prefere?", Usage("fake-model", 1, 1))
 
     chat.steps = [call("horarios", {"procedimento_id": procedure["name"].upper(), "dia": team["day"].isoformat(),
                                     "profissional_id": professional["name"]}), answer]
@@ -131,24 +133,26 @@ def test_one_yes_books_even_if_the_ai_only_wrote_the_summary(wa) -> None:
 
     def answer(messages):
         seen.append(last_tool(messages))
-        return Reply("Confirma?", Usage("fake-model", 1, 1))
+        prepared = isinstance(seen[-1], str) and seen[-1].startswith(("Preparado", "O cliente ainda"))
+        return Reply("Confirma?" if prepared else "Qual horário prefere?", Usage("fake-model", 1, 1))
 
     chat.steps = [call("horarios", {"procedimento_id": procedure["id"], "dia": team["day"].isoformat()}), answer]
     deliver_new(wa, "Quero horário, sou Nicole Kiemy Buso")
     assert run(bot, wa) == "replied"
     slot = seen[-1][0]
-    # A IA só escreve o resumo e pergunta (sem chamar agendar).
+    # A IA só escreve o resumo e pergunta (sem chamar agendar): o sistema a corrige e ela prepara antes de perguntar.
     chat.steps = [lambda messages: Reply(f"Vou agendar às {slot['hora']}. Você confirma esse agendamento?",
-                                         Usage("fake-model", 1, 1))]
+                                         Usage("fake-model", 1, 1)),
+                  call("agendar", {"procedimento_id": procedure["id"], "profissional_id": slot["profissional_id"],
+                                   "inicio": slot["inicio"], "nome_cliente": "Nicole Kiemy Buso"}), answer]
     deliver_new(wa, slot["hora"])
     assert run(bot, wa) == "replied"
-    # "sim": sem ação preparada, a IA prepara e confirma na mesma resposta, e isso vale (o cliente já disse sim).
-    chat.steps = [call("agendar", {"procedimento_id": procedure["id"], "profissional_id": slot["profissional_id"],
-                                   "inicio": slot["inicio"], "nome_cliente": "Nicole Kiemy Buso"}),
-                  call("confirmar", {}), answer]
+    assert sent[-1]["message"].endswith("Confirma?")
+    # Um "sim" só: o sistema grava e manda o comprovante.
+    chat.steps = []
     deliver_new(wa, "sim")
     assert run(bot, wa) == "replied"
-    assert seen[-1].startswith("Agendado:")
+    assert sent[-1]["message"].startswith("Pronto, agendamento confirmado!")
     with wa.platform.owner.begin() as connection:
         assert connection.scalar(text("""SELECT count(*) FROM clinic_manager.appointments WHERE tenant_id = :tenant
             AND source = 'whatsapp'"""), {"tenant": wa.tenant}) == before + 1
@@ -163,3 +167,48 @@ def test_affirmative_detection() -> None:
         assert not affirmative([other]), other
     assert asked_to_confirm("Olá!\n\nMicroagulhamento às 11:30. Posso confirmar?")
     assert not asked_to_confirm("Temos 11:30 e 11:45. Qual prefere?")
+
+
+def test_reply_that_skips_the_tools_is_corrected_or_blocked(wa) -> None:
+    """Caso de 16/12/2026 (10:40): a IA escreveu "preparado" e "confirmado" sem chamar nenhuma ferramenta."""
+    provision(wa)
+    team = setup_team(wa)
+    procedure, professional = team["procedure"], team["professional"]
+    wa.client.put(f"{wa.path()}/procedures/{procedure['id']}", headers=wa.who(wa.carol),
+                  json={**{key: procedure[key] for key in (
+                      "name", "category", "duration_minutes", "price_cents", "needs_room", "recommended_sessions",
+                      "session_interval_days")}, "online_booking": True, "professional_ids": [professional["id"]]})
+    chat, sent, seen = Script(), [], []
+    bot = engine(wa, chat, sent)
+    phone_of = {"x": None}
+
+    def answer(messages):
+        seen.append(last_tool(messages))
+        prepared = isinstance(seen[-1], str) and seen[-1].startswith(("Preparado", "O cliente ainda"))
+        return Reply("Confirma?" if prepared else "Qual horário prefere?", Usage("fake-model", 1, 1))
+
+    chat.steps = [call("horarios", {"procedimento_id": procedure["id"], "dia": team["day"].isoformat()}), answer]
+    deliver_new(wa, "Quero horário, sou Nicole Kiemy Buso")
+    assert run(bot, wa) == "replied"
+    slot = seen[-1][0]
+    phone_of["x"] = slot
+
+    # Pede confirmação sem preparar: o sistema devolve com a correção e a IA prepara antes de perguntar.
+    chat.steps = [
+        lambda messages: Reply("Seu agendamento está preparado. Você confirma esse agendamento?", Usage("fake-model", 1, 1)),
+        call("agendar", lambda m: {"procedimento_id": procedure["id"], "profissional_id": slot["profissional_id"],
+                                   "inicio": slot["inicio"], "nome_cliente": "Nicole Kiemy Buso"}),
+        answer]
+    deliver_new(wa, slot["hora"])
+    assert run(bot, wa) == "replied"
+    assert seen[-1].startswith("Preparado:")
+
+    # Diz "confirmado" sem gravar, duas vezes: não envia a confirmação falsa, passa para a equipe.
+    with wa.platform.owner.begin() as connection:
+        connection.execute(text("""UPDATE clinic_manager.wa_contacts SET state = '{}'::jsonb
+            WHERE tenant_id = :tenant AND phone = :phone"""), {"tenant": wa.tenant, "phone": NEW})
+    fake = Reply("Seu agendamento está confirmado!", Usage("fake-model", 1, 1))
+    chat.steps = [lambda messages: fake, lambda messages: fake]
+    deliver_new(wa, "Obrigada, até mais tarde então")
+    assert run(bot, wa) == "transferred"
+    assert "não consegui concluir o agendamento" in sent[-1]["message"]
