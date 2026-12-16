@@ -364,7 +364,9 @@ def test_worker_dispatches_pending_contacts(bot: Bot) -> None:
              "c": contact_key(KEY, bot.tenant, PHONE)})
     assert worker.tick() == 1
     worker.pool.shutdown(wait=True)
-    assert bot.sent[-1]["message"] == "Olá!"
+    # Conversa nova: a saudação configurada abre a resposta (o "Olá!" da IA não se repete).
+    assert bot.sent[-1]["message"].startswith("Olá! Aqui é o Assistente Empresa A.")
+    assert "\n\nOlá!" not in bot.sent[-1]["message"]
     assert worker.pending() == []
 
 
@@ -633,7 +635,7 @@ def test_audio_is_transcribed_and_answered_in_text(bot: Bot) -> None:
     assert bot.llm.seen[0][-1] == {"role": "user", "content": "Quero cortar o cabelo amanhã às dez"}
     assert "chegam já transcritos" in bot.llm.seen[0][0]["content"]
     # A resposta sai por texto.
-    assert bot.sent[-1]["message"].startswith("Claro!")
+    assert bot.sent[-1]["message"].endswith("Claro! Para amanhã às 10h, qual serviço você quer?")
 
 
 def test_audio_outage_retries_then_asks_the_client_to_write(bot: Bot) -> None:

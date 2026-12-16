@@ -185,7 +185,10 @@ def test_booking_needs_the_client_confirmation(wa: Clinic) -> None:
     ]
     assert deliver(wa, "Quero agendar limpeza de pele").status_code == 200
     assert run(bot, wa) == "replied"
-    assert sent[-1]["message"] == "Posso confirmar 09:00?" and sent[-1]["phone"] == PHONE
+    # Conversa nova: a saudação da clínica abre a primeira resposta; a seguinte não repete.
+    assert sent[-1]["message"].endswith("\n\nPosso confirmar 09:00?") and sent[-1]["phone"] == PHONE
+    assert sent[-1]["message"].startswith("Olá! Aqui é o atendimento virtual da ")
+    assert "Início de conversa" in chat.prompts[0]
     assert "procedimento" in chat.prompts[0].lower() and "diagnóstico" in chat.prompts[0]
     with wa.platform.owner.begin() as connection:
         assert connection.scalar(text("SELECT count(*) FROM clinic_manager.appointments WHERE tenant_id = :tenant "
@@ -194,6 +197,7 @@ def test_booking_needs_the_client_confirmation(wa: Clinic) -> None:
     chat.steps = [call("confirmar", {}), say("Pronto, agendado!")]
     deliver(wa, "Sim, pode confirmar")
     assert run(bot, wa) == "replied"
+    assert sent[-1]["message"] == "Pronto, agendado!"
     with wa.platform.owner.begin() as connection:
         booked = connection.execute(text("""SELECT status, source, client_id FROM clinic_manager.appointments
             WHERE tenant_id = :tenant AND source = 'whatsapp'"""), {"tenant": wa.tenant}).all()

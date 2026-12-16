@@ -250,7 +250,7 @@ Mostra horário, barbeiro, serviço, telefone e situação. Usuários e administ
 - O cliente que escreve SAIR, PARAR ou STOP deixa de receber mensagens automáticas.
 - Mensagens recebidas há mais de 2 horas sem resposta (por exemplo, com o assistente desligado) não são respondidas.
 - Se a IA ficar indisponível, o cliente recebe a mensagem de instabilidade e a conversa vai para a equipe. Depois, use "Devolver ao assistente".
-- Faz saudação no primeiro contato e quando o cliente volta a escrever depois de 6 horas sem mensagens.
+- Toda conversa nova começa com a saudação da barbearia (texto "Saudação" da Configuração de conversa ou do fluxo): no primeiro contato e quando o cliente volta a escrever depois de 6 horas sem mensagem da barbearia.
 - **Mensagens automáticas** (configuráveis no "Fluxo de conversação"):
   - **Lembrete**: antes do horário agendado pelo WhatsApp (padrão 60 minutos antes).
   - **Resgate**: quando o cliente recebeu o resumo do agendamento e não confirmou (padrão 10 minutos). Um "sim" do cliente confirma direto, se o horário ainda estiver livre.

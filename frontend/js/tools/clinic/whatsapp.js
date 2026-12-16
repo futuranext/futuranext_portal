@@ -20,7 +20,7 @@ function botPanel(base, overview, canEdit, signal, refresh) {
     inputField('Lembrete quantas horas antes', 'reminder_hours', {type: 'number', min: 2, max: 72, value: current.reminder_hours}),
     checkField('Convidar clientes sem retorno (só quem autorizou contato pelo WhatsApp)', 'rescue', current.rescue),
     inputField('Convidar depois de quantos dias sem atendimento', 'rescue_days', {type: 'number', min: 30, max: 365, value: current.rescue_days}),
-    inputField('Saudação (opcional)', 'greeting', {maxlength: 500, value: current.greeting, placeholder: 'Ex.: Olá! Aqui é a Clínica Bela, como podemos ajudar?'}),
+    inputField('Saudação (enviada no início de cada conversa)', 'greeting', {maxlength: 500, value: current.greeting, placeholder: 'Ex.: Olá, {cliente.nome}! Aqui é a Clínica Bela, como podemos ajudar?'}),
     field('Informações para o atendente (opcional)', element('textarea', {name: 'knowledge', maxlength: 4000, rows: 5,
       placeholder: 'Endereço, estacionamento, formas de pagamento, política de atraso… Não escreva dados de clientes nem orientações de saúde.'}, current.knowledge)),
   ], 'Salvar atendente', async (data) => {

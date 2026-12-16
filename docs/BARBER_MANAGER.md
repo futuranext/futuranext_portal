@@ -318,7 +318,7 @@ As capacidades seguem o fluxo: sem `confirmar_agendamento` em nenhuma etapa, o b
 ## 13.4 Configuração de conversa e WhatsApp incluso (09/12/2026)
 
 - **Configuração de conversa vale para o atendente:** os textos dessa aba (saudação, confirmação, cancelamento, encaminhamento à equipe, perguntas frequentes) entram nas instruções da IA. Preenchido, cada texto vale no lugar do equivalente do Fluxo de conversação (saudação → `assistente.boas_vindas`, encaminhamento → `mensagens.transferencia`); a FAQ é somada à do fluxo. Vazio, vale o fluxo. Os números (antecedência, período máximo, antecedência de cancelamento) já eram usados.
-- **Saudação em conversa nova:** a IA cumprimenta no primeiro contato e também quando o cliente volta depois de 6 horas sem mensagem.
+- **Saudação em conversa nova:** desde 16/12/2026 o próprio sistema (não a IA) coloca a saudação no início da primeira resposta do primeiro contato e de quando o cliente volta depois de 6 horas sem mensagem enviada a ele (`bot_contacts.last_outbound_at`, que não muda quando a resposta é refeita). O cumprimento curto da IA no começo é retirado para não duplicar; o aviso de instabilidade vai sem saudação. Sem texto configurado: "Olá! Aqui é o atendimento da …".
 - **WhatsApp incluso:** empresas com Barber Manager não veem a ferramenta WhatsApp avulsa (webhook e chaves de API) nem a oferta dela; o link `?ferramenta=whatsapp` leva à aba WhatsApp do Barber Manager, que mostra só a conexão pelo QR Code. A API da ferramenta avulsa continua existindo para quem a contrata sozinha.
 
 ## 13.5 Relatório de ocupação (09/12/2026)

@@ -20,7 +20,7 @@ from ..bot_channel import unseal
 from ..tool_flow import DEFAULT_REMINDER, DEFAULT_RESCUE, DEFAULT_RESUME
 from .availability import Busy, Window, free_starts
 from .llm import LLMProvider, LLMUnavailable, Transcriber, TranscriptionUnavailable
-from .prompt import system_prompt
+from .prompt import fixed_values, starts_conversation, system_prompt, with_greeting
 from .sender import MediaUnavailable, SendFailed, fetch_audio, send_text
 from .store import TOOL, BotStore
 from .tools import Toolbox, Turn, local_day, local_time, minutes, money, render
@@ -238,6 +238,10 @@ class Engine:
                 store.update_contact(phone, mode="human", mode_reason="IA indisponível", mode_changed_at=now)
 
         reply = clean(reply)
+        if starts_conversation(turn) and turn.transferred != "IA indisponível":
+            # Toda conversa nova (o aviso de instabilidade vai sozinho) (primeiro contato ou volta depois de 6 h) começa com a saudação da barbearia.
+            reply = clean(with_greeting(fixed_values(turn, profile.get("empresa") or "barbearia")["assistente.boas_vindas"],
+                                        reply))
         try:
             self._send(tenant_id, channel, phone, reply, f"bot:{items[-1]['event_id']}")
         except SendFailed as error:

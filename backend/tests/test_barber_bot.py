@@ -158,10 +158,22 @@ def test_conversation_settings_texts_reach_the_assistant() -> None:
         return system_prompt(turn, "Barbearia Stylus")
 
     first = prompt({"turns": 0})
-    assert "Saudação: Olá, sou atendente virtual da Barbearia Stylus!" in first
+    assert "Saudação da barbearia: Olá, sou atendente virtual da Barbearia Stylus!" in first
     assert "Boas-vindas do fluxo" not in first and "Início de conversa" in first
     assert "Agendamento realizado com sucesso!" in first and "Aceitamos Pix." in first
     assert "Transferência: Teste encaminhamento" in first
     # Voltou depois de um dia: cumprimenta de novo; mensagem recente: não repete.
-    assert "Início de conversa" in prompt({"turns": 4, "last_inbound_at": now - timedelta(days=1)})
-    assert "não repita a saudação" in prompt({"turns": 4, "last_inbound_at": now - timedelta(minutes=5)})
+    assert "Início de conversa" in prompt({"turns": 4, "last_outbound_at": now - timedelta(days=1)})
+    assert "não repita a saudação" in prompt({"turns": 4, "last_outbound_at": now - timedelta(minutes=5)})
+
+
+def test_greeting_opens_every_new_conversation() -> None:
+    from app.modules.barber_bot.prompt import with_greeting
+
+    greeting = "Olá, Ana! Aqui é a Barbearia Stylus."
+    assert with_greeting(greeting, "Temos horário às 15h. Pode ser?") == f"{greeting}\n\nTemos horário às 15h. Pode ser?"
+    # A IA cumprimentou por conta própria: o cumprimento dela sai, a saudação da barbearia fica.
+    assert with_greeting(greeting, "Oi, Ana! Temos horário às 15h.") == f"{greeting}\n\nTemos horário às 15h."
+    # A IA já começou com a própria saudação: não duplica.
+    assert with_greeting(greeting, f"{greeting} Temos horário às 15h.") == f"{greeting} Temos horário às 15h."
+    assert with_greeting("", "Resposta") == "Resposta"

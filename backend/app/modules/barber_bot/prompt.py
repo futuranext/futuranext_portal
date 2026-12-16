@@ -31,16 +31,36 @@ def fixed_values(turn: Turn, company: str) -> dict[str, str]:
     if not turn.contact.get("name"):
         # Sem nome ainda: "Olá, !" vira "Olá!".
         welcome = re.sub(r"\s*,\s*([!?.])", r"\1", welcome)
-    values["assistente.boas_vindas"] = welcome
+    values["assistente.boas_vindas"] = welcome or f"Olá! Aqui é o atendimento da {company}."
     return values
 
 
+# Cumprimento curto da IA no começo da resposta ("Olá!", "Oi, Ana!", "Boa tarde!"): sai quando a saudação já vai antes.
+_SALUTATION = re.compile(r"^(?:ol[áa]|oi|oie|bom dia|boa tarde|boa noite)\b[^.!?\n]{0,30}[.!]+\s*", re.IGNORECASE)
+
+
+def _plain(value: str) -> str:
+    return re.sub(r"[^\w]+", "", value.lower())
+
+
+def with_greeting(greeting: str, reply: str) -> str:
+    """Início de conversa: a saudação da empresa sempre abre a primeira resposta (sem repetir se a IA já a usou)."""
+    greeting, reply = greeting.strip(), reply.strip()
+    if not greeting:
+        return reply
+    if _plain(reply).startswith(_plain(greeting)[:30]):
+        return reply
+    rest = _SALUTATION.sub("", reply, count=1).strip()
+    return f"{greeting}\n\n{rest}" if rest else greeting
+
+
 def starts_conversation(turn: Turn) -> bool:
-    """Primeiro contato ou cliente voltando depois de um intervalo longo."""
+    """Primeiro contato ou cliente voltando depois de um intervalo longo: nada foi enviado a ele nas últimas 6 h.
+    Conta a última mensagem enviada (não a recebida), para a saudação não se perder quando a resposta é refeita."""
     contact = turn.contact
     if not contact.get("turns"):
         return True
-    previous = contact.get("last_inbound_at")
+    previous = contact.get("last_outbound_at")
     return previous is None or turn.now - previous >= NEW_CONVERSATION
 
 
@@ -133,8 +153,8 @@ Próximos dias:
 {_lines(calendar)}
 
 CLIENTE: {contact.get('name') or 'nome ainda não informado'} (WhatsApp {turn.phone}).
-{'Início de conversa: comece a resposta com a saudação abaixo (pode adaptar levemente) e depois responda ao que o cliente pediu.' if starts_conversation(turn) else 'Conversa em andamento: não repita a saudação.'}
-Saudação: {values['assistente.boas_vindas']}
+{'Início de conversa: a saudação abaixo já é enviada automaticamente antes da sua resposta. Não cumprimente de novo: responda direto ao que o cliente pediu.' if starts_conversation(turn) else 'Conversa em andamento: não repita a saudação.'}
+Saudação da barbearia: {values['assistente.boas_vindas']}
 Ação pendente: {pending_text}
 
 SERVIÇOS (use os códigos nas ferramentas):

@@ -46,6 +46,8 @@ REFUSALS = ("Não foi possível", "O cliente ainda não respondeu", "Não há a�
             "Ferramenta ou argumentos", "Horário inválido", "Procedimento ou profissional", "Procedimento não encontrado")
 HANDOFF_TEXT = "Certo! Uma pessoa da nossa equipe vai continuar seu atendimento por aqui."
 AI_DOWN_TEXT = "Estamos com instabilidade no atendimento automático. Uma pessoa da equipe vai responder em breve."
+# Depois de tanto tempo sem mensagem do cliente, a conversa recomeça com a saudação.
+NEW_CONVERSATION = timedelta(hours=6)
 LIMIT_TEXT = "Uma pessoa da nossa equipe vai continuar seu atendimento por aqui em breve."
 AUDIO_TEXT = "(o cliente enviou um áudio, que não pode ser ouvido; peça para escrever)"
 MEDIA_TEXT = "(o cliente enviou uma imagem ou arquivo, que não pode ser visto)"
@@ -167,7 +169,7 @@ class Store:
         self.connection.execute(text("""INSERT INTO clinic_manager.wa_contacts (tenant_id, phone, name)
             VALUES (:tenant, :phone, :name) ON CONFLICT (tenant_id, phone) DO NOTHING"""),
             {"tenant": self.tenant, "phone": phone, "name": name})
-        row = self._one("""SELECT phone, name, client_id, mode, opted_out, state, last_inbound_at
+        row = self._one("""SELECT phone, name, client_id, mode, opted_out, state, last_inbound_at, last_outbound_at
             FROM clinic_manager.wa_contacts WHERE tenant_id = :tenant AND phone = :phone""", phone=phone)
         if row["client_id"] is None:
             found = self._one("""SELECT id, full_name FROM clinic_manager.clients WHERE tenant_id = :tenant
@@ -538,12 +540,48 @@ class Tools:
 
 # --- Prompt -----------------------------------------------------------------------------------------
 
+# Cumprimento curto da IA no começo da resposta ("Olá!", "Oi, Ana!", "Boa tarde!"): sai quando a saudação já vai antes.
+_SALUTATION = re.compile(r"^(?:ol[áa]|oi|oie|bom dia|boa tarde|boa noite)\b[^.!?\n]{0,30}[.!]+\s*", re.IGNORECASE)
+
+
+def _plain(value: str) -> str:
+    return re.sub(r"[^\w]+", "", value.lower())
+
+
+def with_greeting(greeting: str, reply: str) -> str:
+    """Início de conversa: a saudação da empresa sempre abre a primeira resposta (sem repetir se a IA já a usou)."""
+    greeting, reply = greeting.strip(), reply.strip()
+    if not greeting:
+        return reply
+    if _plain(reply).startswith(_plain(greeting)[:30]):
+        return reply
+    rest = _SALUTATION.sub("", reply, count=1).strip()
+    return f"{greeting}\n\n{rest}" if rest else greeting
+
+
+def starts_conversation(contact: Record, now: datetime) -> bool:
+    """Primeiro contato ou cliente voltando depois de um intervalo longo: nada foi enviado a ele nas últimas 6 h.
+    Conta a última mensagem enviada (não a recebida), para a saudação não se perder quando a resposta é refeita."""
+    previous = contact.get("last_outbound_at")
+    return previous is None or now - previous >= NEW_CONVERSATION
+
+
+def greeting_text(settings: Record, company: str, contact: Record, client: Record | None) -> str:
+    text_ = (settings.get("greeting") or "").strip() or f"Olá! Aqui é o atendimento virtual da {company}."
+    name = ((client["social_name"] or client["full_name"]) if client else contact.get("name")) or ""
+    first = name.split()[0] if name.strip() else ""
+    text_ = text_.replace("{cliente.nome}", first).replace("{nome}", first).replace("{empresa.nome}", company)
+    return re.sub(r"\s*,\s*([!?.])", r"\1", text_) if not first else text_
+
+
 def system_prompt(company: str, settings: Record, contact: Record, client: Record | None, now: datetime) -> str:
     today = now.astimezone(CLINIC_TZ)
     who = (f"Cliente cadastrado: {client['social_name'] or client['full_name']}." if client
            else f"Cliente sem cadastro (nome no WhatsApp: {contact.get('name') or 'desconhecido'}).")
     extra = f"\nINFORMAÇÕES DA CLÍNICA (escritas pela equipe)\n{settings['knowledge']}\n" if settings.get("knowledge") else ""
-    greeting = f"\nSaudação preferida da clínica: {settings['greeting']}\n" if settings.get("greeting") else ""
+    greeting = ("\nInício de conversa: a saudação da clínica já é enviada automaticamente antes da sua resposta. "
+                "Não cumprimente de novo: responda direto ao que o cliente pediu.\n" if starts_conversation(contact, now)
+                else "\nConversa em andamento: não cumprimente de novo.\n")
     return f"""Você é o atendente virtual da clínica "{company}" no WhatsApp. Hoje é {local_day(today)} de {today.year}, \
 {today:%H:%M} (horário de Brasília). {who}
 
@@ -710,6 +748,9 @@ class Engine:
                 return "ai_retry"
             reply, turn.handoff = AI_DOWN_TEXT, "IA indisponível"
         reply = clean(reply) or HANDOFF_TEXT
+        if starts_conversation(contact, now) and reply != AI_DOWN_TEXT:
+            # Toda conversa nova (o aviso de instabilidade vai sozinho) (primeiro contato ou volta depois de 6 h) começa com a saudação da clínica.
+            reply = clean(with_greeting(greeting_text(settings, company, contact, client), reply))
         extra = {"mode": "human", "mode_reason": turn.handoff} if turn.handoff else {}
         result = self._deliver(tenant_id, channel, phone, reply, key, ids, attempts, **extra)
         if result:
