@@ -187,3 +187,7 @@ Caso: a IA repetiu os horários de uma mensagem antiga (11:30 já em cima da hor
 - regra da IA: sempre chamar horarios antes de oferecer ou aceitar horário; nunca repetir horários antigos;
 - tentativas esgotadas (agora 8 rodadas) passam de fato a conversa para a equipe (`clinic_bot_rounds_exhausted`).
 
+### Agenda do dia mais espaçada (16/12/2026)
+
+Atendimentos de 30 min ficavam com ~40 px e cortavam o nome. A escala da grade do dia agora acompanha o atendimento mais curto do dia (48 px no mínimo para ele; entre 1,6 e 2,4 px por minuto, antes 1,3 fixo). O cartão mostra início–fim e até 3 linhas de cliente e procedimento.
+

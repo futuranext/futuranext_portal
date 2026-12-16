@@ -82,7 +82,9 @@ function entryCard(item, model, view, save) {
 const shortDay = new Intl.DateTimeFormat('pt-BR', {timeZone: 'UTC', weekday: 'short', day: '2-digit', month: '2-digit'});
 const monthName = new Intl.DateTimeFormat('pt-BR', {timeZone: 'UTC', month: 'long', year: 'numeric'});
 const minutes = (text) => Number(text.slice(0, 2)) * 60 + Number(text.slice(3, 5));
-const PX = 1.3; // pixels por minuto na grade do dia
+// Pixels por minuto na grade do dia: o atendimento mais curto do dia ganha altura para mostrar horário e cliente.
+const MIN_CHIP = 48;
+const scaleFor = (durations) => Math.min(2.4, Math.max(1.6, MIN_CHIP / Math.max(10, Math.min(60, ...durations))));
 // A política de segurança do site bloqueia o atributo style; medidas vão pelo CSSOM (node.style).
 function styled(node, css) {
   for (const rule of css.split(';')) {
@@ -111,7 +113,7 @@ function chip(item, model, view, save, extra = {}) {
   const label = item.kind === 'block' ? item.label : `${item.client_name ?? 'Cliente'} · ${item.label}`;
   const control = element('button', {type: 'button', class: `clinic-chip ${item.status}${item.fit_in ? ' fit' : ''}`,
     title: `${hour(item.starts_at)}–${hour(item.ends_at)} · ${label} · ${statusLabel[item.status] ?? ''}`, ...extra},
-  element('strong', {}, hour(item.starts_at)), element('span', {}, label));
+  element('strong', {}, `${hour(item.starts_at)}–${hour(item.ends_at)}`), element('span', {}, label));
   control.addEventListener('click', () => openDrawer(item, model, view, save));
   return control;
 }
@@ -150,6 +152,8 @@ function dayGrid(model, view, save, entries) {
     ...entries.flatMap((item) => [minutes(hour(item.starts_at)), minutes(hour(item.ends_at)) || 24 * 60])];
   const first = Math.max(0, Math.floor(Math.min(8 * 60, ...times) / 60) * 60);
   const last = Math.min(24 * 60, Math.ceil(Math.max(19 * 60, ...times) / 60) * 60);
+  const PX = scaleFor(entries.filter((item) => item.kind === 'appointment')
+    .map((item) => (new Date(item.ends_at) - new Date(item.starts_at)) / 60000));
   const height = (last - first) * PX;
   const top = (text) => (minutes(text) - first) * PX;
 
@@ -170,7 +174,7 @@ function dayGrid(model, view, save, entries) {
     for (const {item, lane, of} of lanes(mine)) {
       const start = hour(item.starts_at);
       const end = local(item.ends_at).slice(0, 10) > view.day ? '24:00' : hour(item.ends_at);
-      const size = Math.max((minutes(end) - minutes(start)) * PX, 26);
+      const size = Math.max((minutes(end) - minutes(start)) * PX, MIN_CHIP - 4);
       body.append(styled(chip(item, model, view, save), `top:${top(start)}px;height:${size}px;left:calc(${(lane / of) * 100}% + 2px);width:calc(${100 / of}% - 4px)`));
     }
     return element('section', {class: 'clinic-daycol'}, element('h3', {}, title), body);

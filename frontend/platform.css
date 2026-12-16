@@ -345,7 +345,8 @@ body.wide-tool .workspace-wrap { width: min(100% - 2rem, 112rem); }
 .clinic-open { position: absolute; left: 0; right: 0; background: #fff; }
 .clinic-now { position: absolute; left: 0; right: 0; border-top: 2px solid #d64545; z-index: 2; }
 .clinic-chip { display: flex; flex-direction: column; align-items: flex-start; gap: .05rem; overflow: hidden; padding: .2rem .45rem; border: 1px solid #c9d6e2; border-left: 4px solid var(--navy); border-radius: 7px; background: #eef4fa; color: var(--ink); font: inherit; font-size: .76rem; line-height: 1.25; text-align: left; cursor: pointer; }
-.clinic-track .clinic-chip { position: absolute; z-index: 1; }
+.clinic-track .clinic-chip { position: absolute; z-index: 1; font-size: .82rem; }
+.clinic-track .clinic-chip span { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; }
 .clinic-chip:hover, .clinic-chip:focus-visible { z-index: 3; box-shadow: 0 2px 8px rgb(0 0 0 / .15); }
 .clinic-chip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
 .clinic-chip.confirmed, .clinic-chip.completed { border-left-color: var(--green); background: #eaf8f1; border-color: #bfe5d2; }
