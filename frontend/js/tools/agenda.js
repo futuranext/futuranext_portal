@@ -708,8 +708,9 @@ export async function renderAgenda(target, {tenant, tool, signal, canEdit}) {
   if (signal?.aborted) return;
 
   // O link de aceite do WhatsApp (#aceite=...) abre direto a aba de conexão.
+  // #painel abre direto o painel do dia (endereço para a TV, totem ou tablet).
   let selected = tool.slug === 'barbearia' && (location.hash.startsWith('#aceite=') || location.hash === '#whatsapp')
-    ? 'whatsapp' : 'agenda';
+    ? 'whatsapp' : tool.slug === 'barbearia' && location.hash === '#painel' ? 'panel' : 'agenda';
   let revision = 0;
   const today = todayLocal();
   const view = {
@@ -741,7 +742,10 @@ export async function renderAgenda(target, {tenant, tool, signal, canEdit}) {
   signal?.addEventListener('abort', () => { view.slot = ''; if (dialog.open) dialog.close(); dialog.remove(); });
   const content = element('div', {class: 'stack'});
   const feedback = statusMessage();
-  const tabs = [['agenda', 'Agenda'], ['occupancy', 'Ocupação']];
+  const tabs = [['agenda', 'Agenda']];
+  // Painel do dia (TV, totem ou tablet) e fila de espera: só no Barber Manager.
+  if (tool.slug === 'barbearia') tabs.push(['panel', 'Painel'], ['queue', 'Fila de espera']);
+  tabs.push(['occupancy', 'Ocupação']);
   if (canEdit) tabs.push(['closing', 'Fechamento'], ['clients', 'Clientes']);
   tabs.push(['catalog', 'Cadastros'], ['conversation', 'Configuração de conversa']);
   if (tool.slug === 'barbearia') {
@@ -835,6 +839,18 @@ export async function renderAgenda(target, {tenant, tool, signal, canEdit}) {
         }))
         .catch((error) => {
           if (!scoped.aborted) holder.replaceChildren(notice(error instanceof UserMessage ? error.message : 'Não foi possível carregar o WhatsApp.', true));
+        });
+      return;
+    }
+    if (selected === 'panel' || selected === 'queue') {
+      const holder = element('div', {class: 'stack'});
+      content.replaceChildren(holder);
+      void import('./barber-queue.js')
+        .then(({renderPanel, renderQueue}) => (selected === 'panel'
+          ? renderPanel(holder, {base, signal: scoped, companyName: tenant.name ?? ''})
+          : renderQueue(holder, {base, signal: scoped, model})))
+        .catch((error) => {
+          if (!scoped.aborted) holder.replaceChildren(notice(error instanceof UserMessage ? error.message : 'Não foi possível carregar esta aba.', true));
         });
       return;
     }

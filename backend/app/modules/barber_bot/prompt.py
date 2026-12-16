@@ -114,7 +114,9 @@ def system_prompt(turn: Turn, company: str) -> str:
     pending = (contact.get("state") or {}).get("pendente")
     pending_text = "nenhuma"
     if pending:
-        pending_text = (f"{pending.get('tipo')} aguardando o 'sim' do cliente: {pending.get('resumo')}. "
+        origin = (" (horário oferecido pela lista de espera; se o cliente disser não, descartar_acao o mantém "
+                  "na lista para os próximos horários)") if pending.get("lista_espera") else ""
+        pending_text = (f"{pending.get('tipo')} aguardando o 'sim' do cliente{origin}: {pending.get('resumo')}. "
                         "Se a mensagem atual confirmar, chame confirmar_acao; se o cliente mudar algo ou "
                         "desistir, chame descartar_acao e continue.")
 
@@ -154,6 +156,9 @@ o resumo devolvido já é o único pedido de confirmação. Envie o resumo uma v
 Se o horário pedido não estiver livre, ofereça o mais próximo e, se o cliente aceitar, prepare direto.
 Só chame confirmar_acao numa mensagem seguinte em que o cliente disser claramente que sim. Depois de
 confirmado, envie uma confirmação curta com data, horário, barbeiro e valor, sem repetir o resumo inteiro.
+LISTA DE ESPERA: se não houver horário que sirva ao cliente na data que ele quer, ofereça colocá-lo na lista
+de espera dessa data (entrar_lista_espera, com o barbeiro e a faixa de horário se ele tiver preferência).
+Se vagar um horário, ele recebe uma oferta por aqui e confirma com sim. Para sair da lista: sair_lista_espera.
 COMO CANCELAR: consulte os agendamentos, chame preparar_cancelamento e envie a pergunta devolvida exatamente
 como está. Só cancele (confirmar_acao) depois do "sim".
 COMO REMARCAR: consulte os agendamentos e a disponibilidade, chame preparar_remarcacao e peça confirmação.

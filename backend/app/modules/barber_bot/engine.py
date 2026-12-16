@@ -3,6 +3,7 @@
 import json
 import logging
 import re
+import uuid
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -13,13 +14,16 @@ from uuid import UUID
 import httpx
 
 from ...database import Database
+from ..agenda_models import AGENDA_TZ
+from ..barber_queue import local_moment
 from ..bot_channel import unseal
 from ..tool_flow import DEFAULT_REMINDER, DEFAULT_RESCUE, DEFAULT_RESUME
+from .availability import Busy, Window, free_starts
 from .llm import LLMProvider, LLMUnavailable, Transcriber, TranscriptionUnavailable
 from .prompt import system_prompt
 from .sender import MediaUnavailable, SendFailed, fetch_audio, send_text
 from .store import TOOL, BotStore
-from .tools import Toolbox, Turn, local_day, local_time, money, render
+from .tools import Toolbox, Turn, local_day, local_time, minutes, money, render
 
 logger = logging.getLogger("uvicorn.error")
 
@@ -45,6 +49,12 @@ HEARD_MARK = re.compile(r"^\[Áudio\] ", re.MULTILINE)
 BLOCKED_REASON = "Cliente bloqueado"
 BLOCKED_TEXT = "Olá! Uma pessoa da nossa equipe vai continuar seu atendimento por aqui."
 AI_DOWN_TEXT = "Estamos com instabilidade no atendimento automático. Uma pessoa da equipe vai responder em breve."
+# Lista de espera: prazo para o cliente aceitar o horário que vagou antes de ele ir para o próximo.
+OFFER_MINUTES = 15
+OFFER_NAMESPACE = uuid.UUID("9a3f1c52-7e0b-4d8e-b6a1-2c5f8e9d0a47")
+DEFAULT_OFFER = ("Olá, {{cliente.nome}}! Vagou um horário para {{atendimento.servicos}} com {{atendimento.profissional}} "
+                 "{{atendimento.data}} às {{atendimento.horario}} ({{atendimento.valor}}). Quer reservar? Responda sim "
+                 "em até {{oferta.minutos}} minutos. Se não puder, responda não e eu te aviso do próximo.")
 
 
 @dataclass
@@ -278,7 +288,126 @@ class Engine:
         send_text(self.http, self.settings.whatsapp_url, api_key.decode(), str(channel["instance_id"]), phone,
                   message, key)
 
-    # --- Mensagens automáticas: lembrete e resgate -----------------------------------------------
+    # --- Mensagens automáticas: lembrete, resgate e lista de espera ------------------------------
+
+    def routine(self, tenant_id: UUID) -> None:
+        """Rotina periódica de uma empresa (worker): mensagens automáticas e ofertas da lista de espera."""
+        self.notify(tenant_id)
+        self.waitlist(tenant_id)
+
+    def waitlist(self, tenant_id: UUID) -> dict[str, int]:
+        """Oferece horários vagos a quem está na lista de espera do WhatsApp, por ordem de inscrição.
+
+        Uma oferta por cliente e por horário: enquanto a oferta vale (OFFER_MINUTES), o horário não vai
+        para mais ninguém. Sem resposta no prazo, o cliente sai da lista e o horário vai para o próximo;
+        um "não" o mantém na lista sem repetir aquele horário. O "sim" agenda pelo fluxo normal
+        (confirmar_acao), que revalida o horário.
+        """
+        counts = {"ofertas": 0, "encerradas": 0}
+        now = self.clock()
+        with self.store(tenant_id) as store:
+            if not store.enabled():
+                return counts
+            profile, channel = store.profile(), store.channel()
+            if not profile or not profile.get("flow") or not channel:
+                return counts
+            entries = store.queue.open_whatsapp()
+            if not entries:
+                return counts
+            catalog = store.catalog()
+        today = now.astimezone(AGENDA_TZ).date()
+        local_now = now.astimezone(AGENDA_TZ).time()
+        held: list[tuple[str, datetime, datetime]] = []
+        waiting = []
+        for entry in entries:
+            offer = entry["offer"] or {}
+            if entry["status"] == "oferecido":
+                if offer.get("expires_at") and datetime.fromisoformat(offer["expires_at"]) > now:
+                    held.append((str(offer["professional_id"]), datetime.fromisoformat(offer["starts_at"]),
+                                 datetime.fromisoformat(offer["ends_at"])))
+                    continue
+                with self.store(tenant_id) as store:
+                    store.queue.update(entry["id"], status="sem_resposta")
+                    if offer.get("ref"):
+                        self._drop_pending(store, entry["phone"], offer["ref"])
+                counts["encerradas"] += 1
+                continue
+            if entry["day"] < today or (entry["day"] == today and entry["before_time"]
+                                        and entry["before_time"] < local_now):
+                with self.store(tenant_id) as store:
+                    store.queue.update(entry["id"], status="expirado")
+                counts["encerradas"] += 1
+                continue
+            waiting.append(entry)
+        if not waiting:
+            return counts
+
+        company = profile.get("empresa") or ""
+        texts = profile["flow"].get("mensagens") or {}
+        rules = catalog["rules"]
+        services = {item["id"]: item for item in catalog["services"]}
+        professionals = {item["id"]: item for item in catalog["professionals"]}
+        earliest = now + timedelta(minutes=max(rules.minimum_notice_minutes, OFFER_MINUTES))
+        latest = now + timedelta(days=rules.booking_horizon_days)
+        for entry in waiting:
+            chosen = [services.get(item) for item in entry["service_ids"]]
+            if any(item is None for item in chosen):
+                continue  # serviço desativado depois da inscrição: fica para a equipe
+            candidates = [entry["professional_id"]] if entry["professional_id"] else list(professionals)
+            candidates = [item for item in candidates if item in professionals]
+            duration = timedelta(minutes=sum(item["duration_minutes"] for item in chosen))
+            begin = local_moment(entry["day"], datetime.min.time())
+            if begin is None or not candidates:
+                continue
+            with self.store(tenant_id) as store:
+                busy = [Busy(str(row["professional_id"]), row["starts_at"], row["ends_at"])
+                        for row in store.busy(begin, begin + timedelta(days=1, hours=2))]
+            busy += [Busy(key, start, end) for key, start, end in held]
+            declined = {(str(item.get("barbeiro")), str(item.get("inicio"))) for item in entry["declined"] or []}
+            windows = [Window(str(row["professional_id"]), row["weekday"], row["opens_at"], row["closes_at"])
+                       for row in catalog["hours"] if row["professional_id"] in candidates]
+            found = free_starts(entry["day"], duration, windows, busy, earliest=earliest, latest=latest,
+                                after=entry["after_time"], before=entry["before_time"])
+            options = sorted((start, professionals[UUID(key)]["name"], key) for key, starts in found.items()
+                             for start in starts if (key, start.isoformat()) not in declined)
+            if not options:
+                continue
+            start, name, key = options[0]
+            ref = str(uuid.uuid5(OFFER_NAMESPACE, f"{entry['id']}:{key}:{start.isoformat()}"))
+            with self.store(tenant_id) as store:
+                contact = store.contact(entry["phone"])
+            if contact["mode"] != "bot" or (contact["state"] or {}).get("pendente"):
+                continue  # conversa com a equipe ou outra ação em andamento: tenta na próxima rodada
+            finish = start + duration
+            day_text = "hoje" if entry["day"] == today else f"em {local_day(start)}"
+            summary = {
+                "servicos": ", ".join(item["name"] for item in chosen), "barbeiro": name,
+                "data": local_day(start), "horario": local_time(start), "termino": local_time(finish),
+                "duracao": minutes(duration.total_seconds() // 60),
+                "valor": money(sum(item["price_cents"] for item in chosen)),
+            }
+            expires = now + timedelta(minutes=OFFER_MINUTES)
+            pending = {"tipo": "agendar", "id": ref, "evento": 0, "expira": expires.isoformat(),
+                       "servicos": [str(item["id"]) for item in chosen], "barbeiro": key,
+                       "inicio": start.isoformat(), "resumo": summary, "lista_espera": str(entry["id"])}
+            values = {
+                "empresa.nome": company, "cliente.nome": contact["name"] or entry["name"] or "",
+                "atendimento.servicos": summary["servicos"], "atendimento.profissional": name,
+                "atendimento.data": day_text, "atendimento.horario": summary["horario"],
+                "atendimento.valor": summary["valor"], "oferta.minutos": str(OFFER_MINUTES),
+            }
+            text = personal(render(texts.get("lista_espera") or DEFAULT_OFFER, values), values["cliente.nome"])
+            if not self._notify_one(tenant_id, channel, entry["phone"], "lista_espera", ref, text, pending=pending):
+                continue
+            offer = {"ref": ref, "professional_id": key, "starts_at": start.isoformat(),
+                     "ends_at": finish.isoformat(), "expires_at": expires.isoformat()}
+            with self.store(tenant_id) as store:
+                store.queue.update(entry["id"], status="oferecido", offer=offer)
+            held.append((key, start, finish))
+            counts["ofertas"] += 1
+        if any(counts.values()):
+            log("waitlist", tenant=tenant_id, **counts)
+        return counts
 
     def notify(self, tenant_id: UUID) -> dict[str, int]:
         """Envia lembretes e resgates devidos de uma empresa. Cada um no máximo uma vez."""
@@ -376,8 +505,10 @@ class Engine:
             store.add_message(phone, "bot", clean(text), f"{kind}:{ref}")
             contact = store.contact(phone)
             if pending is not None:
+                # Resgate: mantém a ação já pendente; lista de espera: cria a ação (sem outra em andamento).
                 state = dict(contact["state"] or {})
-                if str((state.get("pendente") or {}).get("id")) == ref:
+                current = state.get("pendente")
+                if current is None or str(current.get("id")) == ref:
                     store.update_contact(phone, state={**state, "pendente": pending})
             store.update_contact(phone, last_outbound_at=self.clock())
         return True

@@ -120,7 +120,7 @@ Em uma fatura em aberto ou vencida, escolha a forma em "Escolha a forma de pagam
 Ferramenta de gestão da barbearia: agenda, comanda, cadastros, relatórios, clientes e atendimento automático pelo WhatsApp. Todos os horários seguem o fuso de São Paulo. A agenda se atualiza sozinha a cada minuto (menos quando há um formulário aberto).
 
 ### Abas
-- Para todos: "Agenda", "Ocupação", "Cadastros", "Configuração de conversa".
+- Para todos: "Agenda", "Painel", "Fila de espera", "Ocupação", "Cadastros", "Configuração de conversa".
 - Só administrador: "Fechamento" e "Clientes".
 - Atendimento pelo WhatsApp: "Atendimentos", "WhatsApp" e "Fluxo de conversação".
 - Avisos no nome das abas: "Cadastros · N para comprar" (produtos no estoque mínimo) e "Clientes · N com faltas" (clientes no limite de faltas).
@@ -192,6 +192,17 @@ Mostra horário, barbeiro, serviço, telefone e situação. Usuários e administ
 - "Período máximo para agendar (dias)": até quantos dias à frente é possível agendar (padrão 90).
 - "Antecedência para cancelamento automático futuro (min)": prazo mínimo para o cliente cancelar ou remarcar pelo WhatsApp. Fora do prazo, o assistente oferece falar com a equipe.
 - Clique em "Salvar configurações".
+
+### 5.4.1 Aba Painel (TV, totem ou tablet)
+- Mostra todos os barbeiros numa tela: quem está atendendo (e até que horas), quem está livre, pausas, os próximos horários do dia (só o primeiro nome do cliente; ✓ = confirmado) e a fila da loja com a previsão. Atualiza sozinho a cada 30 segundos e mantém a tela ligada quando o navegador permite.
+- Clique em "Tela cheia" para esconder o resto do portal. Endereço para abrir direto no painel: a página da ferramenta com "#painel" no fim (ex.: a página do Barber Manager + #painel).
+- No tablet Android, o app Fully Kiosk Browser deixa o aparelho só no painel; no iPad, use o Acesso Guiado. Recomenda-se um usuário comum (não administrador) para o aparelho.
+
+### 5.4.2 Aba Fila de espera
+- **Fila na loja**: para quem chegou sem horário. Informe o primeiro nome, o serviço, o barbeiro (ou "Qualquer barbeiro") e, se quiser, o telefone, e clique em "Colocar na fila". A lista mostra a ordem de chegada, a previsão de atendimento e com qual barbeiro.
+- "Chamar agora": escolha o barbeiro em "Atender com"; o atendimento entra confirmado na agenda começando agora. Se o barbeiro estiver ocupado, aparece "Este barbeiro está ocupado agora". "Desistiu" tira o cliente da fila. Barbeiros e recepção (usuários comuns) podem usar a fila; agendar para outro horário continua só com o administrador.
+- **Lista de espera pelo WhatsApp**: para quem não achou horário. Informe nome, WhatsApp, data, serviço e, se quiser, barbeiro e faixa de horário. O cliente também entra na lista conversando com o atendente do WhatsApp. Quando vaga um horário compatível (por exemplo, um cancelamento), o atendente oferece ao primeiro da lista, que tem 15 minutos para responder "sim"; respondendo "não", continua na lista; sem resposta, sai da lista e o horário vai para o próximo. Precisa do atendente do WhatsApp ligado.
+- "Chamados hoje": quem foi chamado da fila da loja no dia.
 
 ### 5.5 Aba Ocupação (relatório)
 - Escolha o "Período" (Esta semana, Este mês, Mês passado, Próximos 30 dias, Últimos 30 dias, Últimos 90 dias, Últimos 6 meses, Este ano ou Personalizado, até 366 dias), o "Barbeiro" e "Agrupar por" (Dia, Semana ou Mês). Clique em "Gerar relatório".

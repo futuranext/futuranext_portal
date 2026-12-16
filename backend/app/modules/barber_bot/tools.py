@@ -18,6 +18,7 @@ from uuid import UUID
 from sqlalchemy.exc import IntegrityError
 
 from ..agenda_models import AGENDA_TZ
+from ..barber_queue import MAX_OPEN_PER_PHONE
 from .availability import Busy, Window, free_starts, spread
 from .store import BotStore
 
@@ -176,6 +177,18 @@ def definitions(capabilities: set[str]) -> list[dict[str, Any]]:
              "data": DAY, "horario": HOUR},
             ["servicos", "barbeiro", "data", "horario"],
         ))
+    if "agendar" in capabilities:
+        tools += [
+            _function(
+                "entrar_lista_espera",
+                "Coloca o cliente na lista de espera de uma data quando não há horário que sirva. Se vagar "
+                "um horário compatível, ele recebe uma oferta por aqui e confirma respondendo sim.",
+                {"servicos": SERVICE_LIST, "data": DAY, "barbeiro": PROFESSIONAL,
+                 "a_partir_de": HOUR, "ate": HOUR},
+                ["servicos", "data"],
+            ),
+            _function("sair_lista_espera", "Tira o cliente da lista de espera (todas as datas)."),
+        ]
     if {"cancelar", "remarcar"} & capabilities:
         tools.append(_function("consultar_agendamentos",
                                "Agendamentos futuros deste cliente feitos por este WhatsApp."))
@@ -504,10 +517,62 @@ class Toolbox:
                 "instrucao": "Mostre o horário atual e o novo e pergunte se pode confirmar a troca."}
 
     def descartar_acao(self) -> dict[str, Any]:
-        if self.turn.state.pop("pendente", None) is None:
+        pending = self.turn.state.pop("pendente", None)
+        if pending is None:
             return {"ok": True, "observacao": "Não havia ação pendente."}
         self._save_state()
+        if pending.get("lista_espera"):
+            # Recusou o horário oferecido: continua na lista, sem receber o mesmo horário de novo.
+            with self.turn.open_store() as store:
+                store.queue_decline(UUID(pending["lista_espera"]), pending["barbeiro"], pending["inicio"])
+            return {"ok": True, "observacao": "O cliente continua na lista de espera para outros horários."}
         return {"ok": True}
+
+    # --- Lista de espera ---------------------------------------------------------------------------
+
+    def entrar_lista_espera(self, servicos: Any, data: Any, barbeiro: Any = None, a_partir_de: Any = None,
+                            ate: Any = None) -> dict[str, Any]:
+        if not self.turn.contact.get("name"):
+            raise ToolError("Antes, pergunte o nome do cliente e use salvar_nome_cliente.")
+        services = self._services(servicos)
+        professional = self._professional(barbeiro)
+        day, after, before = parse_day(data), parse_time(a_partir_de), parse_time(ate)
+        today = self.turn.now.astimezone(AGENDA_TZ).date()
+        rules = self.turn.catalog["rules"]
+        if day < today:
+            raise ToolError("Essa data já passou.")
+        if local_start(day, time(0, 0)) > self.turn.now + timedelta(days=rules.booking_horizon_days):
+            raise ToolError("Essa data passa do período em que a agenda aceita reservas.")
+        if after and before and after > before:
+            raise ToolError("A faixa de horário está invertida.")
+        with self.turn.open_store() as store:
+            queue = store.queue
+            current = queue.open_for_phone(self.turn.phone)
+            same = next((item for item in current if item["day"] == day), None)
+            if same is None and len(current) >= MAX_OPEN_PER_PHONE:
+                raise ToolError("O cliente já está na lista de espera em 3 datas. Ofereça sair de uma delas.")
+            if same is not None:
+                queue.update(same["id"], status="desistiu")
+            queue.add({
+                "channel": "whatsapp", "name": self.turn.contact["name"][:80], "phone": self.turn.phone,
+                "professional_id": professional["id"] if professional else None,
+                "service_ids": [item["id"] for item in services], "day": day, "after_time": after,
+                "before_time": before, "request_id": uuid.uuid4(),
+            })
+        window = ""
+        if after or before:
+            window = f" entre {after:%H:%M}" if after else " até"
+            window += f" e {before:%H:%M}" if after and before else f" {before:%H:%M}" if before else ""
+        return {"ok": True, "lista_espera": {
+            "data": local_day(local_start(day, time(12, 0))), "servicos": [item["name"] for item in services],
+            "barbeiro": professional["name"] if professional else "qualquer barbeiro", "faixa": window.strip() or "o dia todo"},
+            "instrucao": "Avise que ele está na lista de espera e que, se vagar um horário que sirva, vai receber "
+                         "uma mensagem por aqui para confirmar respondendo sim (a oferta vale por pouco tempo)."}
+
+    def sair_lista_espera(self) -> dict[str, Any]:
+        with self.turn.open_store() as store:
+            removed = store.queue.close_for_phone(self.turn.phone, None, "desistiu")
+        return {"ok": True, "removido": bool(removed)}
 
     def confirmar_acao(self) -> dict[str, Any]:
         pending = self.turn.state.get("pendente")
@@ -575,6 +640,7 @@ class Toolbox:
             if not earliest <= start <= latest:
                 raise ToolError("O horário saiu do período permitido. Consulte a disponibilidade de novo.")
             cursor = start
+            first_slot = None
             for position, service_id in enumerate(pending["servicos"]):
                 service = agenda.lock_service(UUID(service_id))
                 if service is None or not service["active"]:
@@ -595,7 +661,11 @@ class Toolbox:
                 if saved is None:
                     raise ToolError("Não foi possível registrar o horário. Consulte de novo.")
                 store.link_booking(saved["id"], self.turn.phone, booking_id, position)
+                first_slot = first_slot or saved["id"]
                 cursor = finish
+            # Quem estava na lista de espera desse dia sai dela (pela oferta ou agendando direto).
+            store.queue.close_for_phone(self.turn.phone, start.astimezone(AGENDA_TZ).date(), "agendado",
+                                        first_slot)
         self.turn.booked.append(str(booking_id))
         result = {"ok": True, "confirmado": pending.get("resumo"),
                   "modelo_mensagem": self._step_message("pos_confirmacao")}

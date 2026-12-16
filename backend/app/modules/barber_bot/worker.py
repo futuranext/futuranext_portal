@@ -75,14 +75,14 @@ class BotWorker:
                 text("SELECT tenant_id FROM futuranext.bot_tenants()")).all()]
 
     def notify_tick(self) -> int:
-        """Lembretes e resgates: uma tarefa por empresa, sem sobrepor a anterior da mesma empresa."""
+        """Lembretes, resgates e lista de espera: uma tarefa por empresa, sem sobrepor a anterior da mesma empresa."""
         submitted = 0
         for tenant in self.tenants():
             key = (tenant, NOTIFY)
             with self.lock:
                 if key in self.running:
                     continue
-                future = self.pool.submit(self.engine.notify, tenant)
+                future = self.pool.submit(self.engine.routine, tenant)
                 self.running[key] = future
             future.add_done_callback(lambda _done, key=key: self._done(key))
             submitted += 1

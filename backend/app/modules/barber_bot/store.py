@@ -10,6 +10,7 @@ from sqlalchemy import Connection
 from ...repository import Record, Repository
 from ..agenda_models import Conversation
 from ..agenda_repository import AgendaRepository
+from ..barber_queue import QueueRepository
 
 TOOL = "barbearia"
 SCOPE = "tenant_id = :tenant AND tool_slug = :tool"
@@ -31,6 +32,18 @@ class BotStore(Repository):
     @property
     def agenda(self) -> AgendaRepository:
         return AgendaRepository(self.connection, self.tenant_id, self.tool)
+
+    @property
+    def queue(self) -> QueueRepository:
+        return QueueRepository(self.connection, self.tenant_id, self.tool)
+
+    def queue_decline(self, entry_id: UUID, professional_id: str, starts_at: str) -> None:
+        """O cliente recusou o horário oferecido: volta a aguardar, sem receber esse horário de novo."""
+        entry = self.queue.entry(entry_id, lock=True)
+        if entry is None or entry["status"] not in ("aguardando", "oferecido"):
+            return
+        declined = [*(entry["declined"] or []), {"barbeiro": professional_id, "inicio": starts_at}][-20:]
+        self.queue.update(entry_id, status="aguardando", offer=None, declined=declined)
 
     # --- Fila -------------------------------------------------------------------------------
 
@@ -262,6 +275,7 @@ class BotStore(Repository):
             FROM futuranext.bot_contacts contact
             WHERE contact.tenant_id = :tenant AND contact.tool_slug = :tool AND contact.mode = 'bot'
                 AND contact.state -> 'pendente' ->> 'tipo' = 'agendar'
+                AND NOT (contact.state -> 'pendente') ? 'lista_espera'
                 AND contact.last_inbound_at < now() - make_interval(mins => :after)
                 AND contact.last_inbound_at > now() - interval '20 hours'
                 AND NOT EXISTS (SELECT FROM futuranext.bot_notifications sent
@@ -294,7 +308,7 @@ class BotStore(Repository):
                 AND last.author = 'bot'
                 AND last.created_at < now() - make_interval(mins => :after)
                 AND last.created_at > contact.last_inbound_at
-                AND coalesce(last.event_id, '') !~ '^(lembrete|resgate):'
+                AND coalesce(last.event_id, '') !~ '^(lembrete|resgate|lista_espera):'
                 AND NOT EXISTS (SELECT FROM futuranext.bot_bookings booking
                     WHERE booking.tenant_id = contact.tenant_id AND booking.tool_slug = contact.tool_slug
                         AND booking.phone = contact.phone AND booking.created_at >= contact.last_inbound_at)
