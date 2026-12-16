@@ -183,9 +183,12 @@ button.board-slot:focus-visible { outline: 3px solid var(--green-dark); outline-
 .board-key.free { background: #fff; border: 1px solid var(--border); }
 .board-key.closed { background: #eceeed; border-color: #b8bfbb; }
 
-/* Agenda com mais espaço: a página da ferramenta usa a largura da tela. */
+/* Agenda com mais espaço: a página da ferramenta usa a largura da tela. No celular vale a regra geral
+   (menu do portal no alto, ferramenta com a largura toda). */
 body.wide-tool .workspace-wrap { width: min(100% - 2rem, 112rem); }
-body.wide-tool .workspace-layout { grid-template-columns: 10rem minmax(0, 1fr); }
+@media (min-width: 721px) {
+  body.wide-tool .workspace-layout { grid-template-columns: 10rem minmax(0, 1fr); }
+}
 
 /* Comanda do atendimento */
 .comanda { border: 2px solid var(--green-dark); }
