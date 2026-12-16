@@ -183,7 +183,10 @@ def test_fiscal_http_enforces_licensing_roles_mfa_and_certificate_acl(platform):
         assert saved.json()["companies"][0]["cnpj"] == "12ABC34501DE35"
         assert client.get(emission, headers=alice).json()["settings"] is None
         assert client.get(query_b).json()["settings"] is None
-        assert client.get(query_a, headers=unverified).status_code == 403
+        # Sem autenticador cadastrado a sessão por senha abre a tela (verificação opcional desde a 0036),
+        # mas o certificado continua exigindo a verificação em duas etapas.
+        opened = client.get(query_a, headers=unverified)
+        assert opened.status_code == 200 and opened.json()["mfa_verified"] is False
         assert client.put(query_a + "/certificate", headers=unverified, json=payload).status_code == 403
         result = client.put(query_a + "/certificate", headers=alice, json=payload)
         assert result.status_code == 200, result.json()

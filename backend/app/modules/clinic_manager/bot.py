@@ -41,6 +41,9 @@ HISTORY = 20
 OPT_OUT = frozenset({"SAIR", "PARAR", "STOP"})
 MAX_TEXT = 4096
 PENDING_TTL = timedelta(minutes=30)
+# Respostas de recusa das ferramentas que vão para o log (para diagnosticar agendamentos que não aconteceram).
+REFUSALS = ("Não foi possível", "O cliente ainda não respondeu", "Não há ação preparada", "Argumentos inválidos",
+            "Ferramenta ou argumentos", "Horário inválido", "Procedimento ou profissional", "Procedimento não encontrado")
 HANDOFF_TEXT = "Certo! Uma pessoa da nossa equipe vai continuar seu atendimento por aqui."
 AI_DOWN_TEXT = "Estamos com instabilidade no atendimento automático. Uma pessoa da equipe vai responder em breve."
 LIMIT_TEXT = "Uma pessoa da nossa equipe vai continuar seu atendimento por aqui em breve."
@@ -261,17 +264,21 @@ class Tools:
     def run(self, name: str, arguments: dict[str, Any]) -> str:
         handler = getattr(self, f"t_{name}", None)
         if handler is None or arguments.get("_invalido"):
+            log("tool_refused", tenant=self.turn.tenant, tool=str(name)[:40], reason="Ferramenta ou argumentos inválidos")
             return "Ferramenta ou argumentos inválidos."
         try:
             result = handler(**{key: value for key, value in arguments.items() if isinstance(key, str)})
         except TypeError:
-            return "Argumentos inválidos para esta ferramenta."
+            result = "Argumentos inválidos para esta ferramenta."
         except HTTPException as error:
-            return f"Não foi possível: {error.detail}"
+            result = f"Não foi possível: {error.detail}"
         except IntegrityError as error:
             if getattr(error.orig, "sqlstate", None) != "23P01":
                 raise
-            return "Não foi possível: o horário acabou de ser ocupado (profissional, sala ou equipamento). Ofereça outro."
+            result = "Não foi possível: o horário acabou de ser ocupado (profissional, sala ou equipamento). Ofereça outro."
+        if isinstance(result, str) and result.startswith(REFUSALS):
+            # Só o nome da ferramenta e o motivo (textos fixos do sistema): sem telefone, nome ou dados do cliente.
+            log("tool_refused", tenant=self.turn.tenant, tool=name, reason=result.split(".")[0][:90])
         return json.dumps(result, ensure_ascii=False, default=str) if not isinstance(result, str) else result
 
     # Consulta ---------------------------------------------------------------------------------
@@ -431,9 +438,12 @@ class Tools:
         pending = state.get("pendente") or {}
         created = datetime.fromisoformat(pending["criado"]) if pending.get("criado") else None
         if not pending or created is None or self.turn.now - created > PENDING_TTL:
-            return "Não há ação preparada (ou ela expirou). Prepare de novo."
+            return ("Não há ação preparada (ou ela expirou). Isto não é um erro: chame agendar, remarcar ou cancelar "
+                    "de novo com os mesmos dados, mostre o resumo e pergunte se o cliente confirma.")
         if self.turn.last_inbound <= created:
-            return "O cliente ainda não respondeu à pergunta de confirmação. Aguarde o sim."
+            return ("O cliente ainda não respondeu à pergunta de confirmação. Isto não é um erro e nada foi gravado: "
+                    "envie agora o resumo preparado (procedimento, profissional, dia, hora e valor) e pergunte se o "
+                    "cliente confirma. Chame confirmar só depois do sim, na próxima mensagem dele.")
         action = pending["acao"]
         try:
             if action == "agendar":
@@ -550,8 +560,12 @@ REGRAS
    medicamentos ou reações, diga que a avaliação é feita pelo profissional na clínica e ofereça passar para a equipe.
    Não peça nem registre dados de saúde por aqui.
 3. Para agendar, remarcar ou cancelar: chame a ferramenta, mostre o resumo (procedimento, profissional, dia,
-   hora e valor) e pergunte se o cliente confirma. Só chame confirmar depois de um sim claro do cliente.
-4. Antes de agendar para quem não tem cadastro, peça o nome completo.
+   hora e valor) e pergunte se o cliente confirma. Só chame confirmar depois de um sim claro do cliente, dado
+   depois desse resumo: um sim anterior (por exemplo, antes de pedir o nome) não vale, pergunte de novo.
+   Nunca chame confirmar na mesma resposta em que preparou a ação.
+4. Para quem não tem cadastro, peça o nome completo antes de chamar agendar e passe-o em nome_cliente.
+   Se uma ferramenta recusar, explique o motivo com calma (sem dizer que houve erro no sistema) e ofereça a opção
+   seguinte.
 5. Dias: converta "amanhã", "sexta" etc. para a data AAAA-MM-DD correta antes de chamar horarios. Ofereça
    no máximo 4 horários por mensagem.
 6. Não peça CPF, senhas, cartão nem dados bancários. Pagamentos são feitos na clínica.

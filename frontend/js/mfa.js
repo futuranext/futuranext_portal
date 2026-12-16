@@ -16,6 +16,14 @@ export async function hasVerifiedSession() {
   return data.currentLevel === 'aal2';
 }
 
+// Quem já tem autenticador verificado precisa informar o código a cada entrada. Quem ainda não tem
+// (cliente novo) entra só com a senha e pode ativar depois em "Meu perfil"; a API decide os demais casos.
+export async function needsChallenge() {
+  const {data, error} = await auth.mfa.getAuthenticatorAssuranceLevel();
+  if (error) throw new UserMessage('Não foi possível verificar o nível de segurança da sessão. Tente entrar novamente.');
+  return data.nextLevel === 'aal2' && data.currentLevel !== 'aal2';
+}
+
 function verifyForm(factors, onVerified) {
   const chosen = factors[0].id;
   const options = factors.map((factor, index) => [factor.id, factor.friendly_name || `Autenticador ${index + 1}`]);
@@ -60,12 +68,12 @@ function showEnrollment(target, enrollment, onVerified) {
   focusHeading(target);
 }
 
-export async function requireMfa(target, {onVerified = defaultContinue, allowEnrollment = true} = {}) {
+export async function requireMfa(target, {onVerified = defaultContinue, allowEnrollment = true, optional = false} = {}) {
   const {data, error} = await auth.mfa.listFactors();
   if (error) {
     const retry = button('Tentar novamente', true);
     const status = statusMessage();
-    retry.addEventListener('click', runAction(retry, status, () => requireMfa(target, {onVerified, allowEnrollment})));
+    retry.addEventListener('click', runAction(retry, status, () => requireMfa(target, {onVerified, allowEnrollment, optional})));
     target.replaceChildren(panel('Verificação em duas etapas',
       notice('Não foi possível consultar seus autenticadores.', true), retry, status, support(),
     ));
@@ -109,7 +117,9 @@ export async function requireMfa(target, {onVerified = defaultContinue, allowEnr
     element('summary', {}, 'Já adicionei a chave ao aplicativo'), verifyForm(pending, onVerified),
   ) : null;
   target.replaceChildren(panel('Verificação em duas etapas',
-    muted('Configure seu aplicativo autenticador para acessar sua conta.'), resume,
+    muted(optional
+      ? 'Instale no celular um aplicativo autenticador (Google Authenticator, Microsoft Authenticator ou similar) e toque em "Configurar autenticador". Depois, a cada entrada no portal, além da senha será pedido o código de seis dígitos do aplicativo.'
+      : 'Configure seu aplicativo autenticador para acessar sua conta.'), resume,
     pending.length ? muted('Gerar uma nova configuração substitui as chaves ainda pendentes.') : null,
     enroll, status, support(),
   ));

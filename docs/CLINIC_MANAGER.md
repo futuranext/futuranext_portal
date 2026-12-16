@@ -143,6 +143,11 @@ Importação e saldo: migração `0030_clinic_import_credit`, nova imagem da API
 
 Publicar só com autorização. As fases 1 a 5 exigem backup, migrações `0024_clinic_manager` a `0028_clinic_ai_email`, atualização da revisão conferida pelo script de aplicação (hoje `0023_barber_clients`) e nova imagem da API e do site; o atendente e o assistente só funcionam com `FN_CLINIC_OPENAI_API_KEY` configurada, e os e-mails usam o Zoho já configurado (sem ele, os pedidos ficam na fila). Antes de usar o painel de consumo, cadastrar os preços vigentes do modelo em `/admin/consumo-ia`. Reversão: `alembic downgrade 0023_barber_clients` remove o schema `clinic_manager` (inclusive fichas, evoluções e arquivos) e devolve o nome antigo do produto; depois, voltar a imagem anterior da API. Com dados reais de clientes, fazer a reversão só a partir do backup.
 
+## 6.1 Ajustes de 16/12/2026
+
+- **Atendente do WhatsApp, cliente sem cadastro**: em 15/12 um cliente novo informou o nome e o atendente respondeu que "houve um erro" e não agendou. Causa provável (reproduzida em teste; os logs daquela hora se perderam com a troca do contêiner): com o nome, a IA preparou o agendamento e chamou `confirmar` na mesma resposta; a regra exige o sim depois do resumo e recusa, e a IA tratou a recusa como erro. Correção: a recusa explica que não é erro e manda mostrar o resumo e perguntar; o prompt diz que um sim anterior (antes do nome) não vale e que `confirmar` nunca vem na mesma resposta; recusas de ferramentas vão para o log como `clinic_bot_tool_refused` (só ferramenta e motivo fixo, sem dados do cliente). Teste: `test_clinic_whatsapp_newclient_postgres.py`.
+- **Tela cheia**: botão no cabeçalho (Fullscreen API sobre `.clinic-manager`, inclusive o painel de detalhes), relógio, atualização da agenda a cada minuto em tela cheia e Wake Lock. Sem estilo inline (CSP). Não usa código do Barber Manager.
+
 ## 7. Sugestões futuras (não implementadas)
 
 - Módulo compartilhado de agenda (`agenda_models.AgendaSlug`) ainda aceita `clinica`; pode ser restringido a `barbearia` numa mudança separada do Barber Manager, se o responsável quiser.

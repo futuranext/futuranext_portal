@@ -95,3 +95,8 @@ Em Configurações › Nota fiscal o administrador envia o certificado digital A
 
 ## Relacionamento: aniversariantes, retorno, horários e origem
 Em Clientes › Relacionamento (também para a recepção, sem valores): aniversariantes do mês, clientes sem retorno há mais de 90 dias, taxa de retorno (atendidos que voltaram ou já marcaram), mapa de calor com os horários mais procurados e a origem dos novos clientes ("como conheceu").
+
+## Tela cheia (TV, totem ou tablet)
+- O botão "Tela cheia", no alto do Clinic Manager, mostra a ferramenta inteira sem o restante do portal, com um relógio grande. Todas as abas e os detalhes do atendimento continuam funcionando. Use "Sair da tela cheia" ou a tecla Esc para voltar.
+- Em tela cheia, a agenda se atualiza sozinha a cada minuto (menos quando os detalhes de um atendimento estão abertos ou alguém está preenchendo um campo) e a tela do tablet fica ligada quando o navegador permite.
+

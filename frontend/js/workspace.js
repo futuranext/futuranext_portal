@@ -1,7 +1,7 @@
 import {api, ApiError, auth, session} from './client.js';
 import {requireFirstPassword} from './first-password.js';
 import {mountHelpChat} from './help-chat.js';
-import {hasVerifiedSession, requireMfa} from './mfa.js';
+import {hasVerifiedSession, needsChallenge, requireMfa} from './mfa.js';
 import {button, element, link, notice, runAction, screen, statusMessage, UserMessage} from './ui.js';
 
 export const view = document.body.dataset.view;
@@ -75,13 +75,22 @@ export async function boot(area, render) {
     header(null, area, login);
     if (await requireFirstPassword(screen, login)) return;
 
-    if (!await hasVerifiedSession()) {
+    // Administração FuturaNext: sempre com verificação em duas etapas. Portal: obrigatória para quem já
+    // tem autenticador (pede o código); para quem ainda não tem, opcional (a API recusa os demais casos).
+    if (area === 'admin' ? !await hasVerifiedSession() : await needsChallenge()) {
       await requireMfa(screen);
       return;
     }
 
-    const context = await api('/auth/context');
-    if (context.aal !== 'aal2') {
+    let context;
+    try {
+      context = await api('/auth/context');
+    } catch (error) {
+      if (!(error instanceof ApiError && error.status === 403)) throw error;
+      await requireMfa(screen);
+      return;
+    }
+    if (area === 'admin' && context.aal !== 'aal2') {
       await requireMfa(screen);
       return;
     }

@@ -98,6 +98,11 @@ def platform() -> Iterator[Platform]:
                 )
             """)
             )
+            connection.execute(text("""
+                CREATE TABLE IF NOT EXISTS auth.mfa_factors (
+                    id uuid PRIMARY KEY DEFAULT gen_random_uuid(), user_id uuid NOT NULL, status text NOT NULL
+                )
+            """))
             setup_role(connection, app_dsn.password)
         with pytest.MonkeyPatch.context() as env:
             env.setenv("FN_MIGRATION_DATABASE_URL", migration_url)

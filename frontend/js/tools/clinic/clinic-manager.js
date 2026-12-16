@@ -1,7 +1,7 @@
 // Clinic Manager: tela principal da ferramenta `clinica`. Independente do Barber Manager
 // (não usa tools/agenda.js nem as rotas /agenda).
 import {api, ApiError, resource} from '../../client.js';
-import {element, focusHeading, notice, statusMessage, UserMessage} from '../../ui.js';
+import {button, element, focusHeading, notice, statusMessage, UserMessage} from '../../ui.js';
 import {agendaView} from './agenda.js';
 import {proceduresView, settingsView, structureView, teamView} from './catalog.js';
 import {clientsView} from './clients.js';
@@ -126,11 +126,65 @@ export async function renderClinicManager(target, {tenant, signal, canEdit}) {
     content.replaceChildren(body);
   }
 
-  target.replaceChildren(element('div', {class: 'stack clinic-manager', 'data-clinic-assistant': tenant.id},
-    element('header', {class: 'clinic-heading'}, element('h1', {}, 'Clinic Manager'),
-      element('p', {class: 'muted'}, canEdit ? 'Agenda, clientes, procedimentos, equipe e estrutura da clínica.'
-        : 'Agenda e clientes da clínica. Cadastros e configurações são alterados pelo administrador.')),
-    navigation, feedback, content));
+  // Tela cheia (TV, totem ou tablet), como no painel do Barber Manager: a ferramenta inteira fica na tela,
+  // com relógio, a agenda se atualiza sozinha a cada minuto e a tela não apaga (quando o navegador permite).
+  const fullscreen = button('Tela cheia', true);
+  fullscreen.classList.add('clinic-fullscreen-toggle');
+  const clock = element('p', {class: 'clinic-clock', 'aria-hidden': 'true'});
+  const clockFormat = new Intl.DateTimeFormat('pt-BR', {timeZone: 'America/Sao_Paulo', hour: '2-digit', minute: '2-digit', hourCycle: 'h23'});
+  const shell = element('div', {class: 'stack clinic-manager', 'data-clinic-assistant': tenant.id},
+    element('header', {class: 'clinic-heading'},
+      element('div', {class: 'clinic-heading-text'}, element('h1', {}, 'Clinic Manager'),
+        element('p', {class: 'muted'}, canEdit ? 'Agenda, clientes, procedimentos, equipe e estrutura da clínica.'
+          : 'Agenda e clientes da clínica. Cadastros e configurações são alterados pelo administrador.')),
+      clock, fullscreen),
+    navigation, feedback, content);
+  target.replaceChildren(shell);
+  fullscreen.addEventListener('click', () => {
+    if (document.fullscreenElement) void document.exitFullscreen();
+    else void shell.requestFullscreen?.().catch(() => {});
+  });
+  let refresher = null;
+  let ticker = null;
+  let wakeLock = null;
+  const tick = () => { clock.textContent = clockFormat.format(new Date()); };
+  const keepAwake = async () => {
+    try {
+      if (document.fullscreenElement === shell && !document.hidden && navigator.wakeLock && !wakeLock) {
+        wakeLock = await navigator.wakeLock.request('screen');
+        wakeLock.addEventListener('release', () => { wakeLock = null; });
+      }
+    } catch {
+      wakeLock = null;
+    }
+  };
+  const stopKiosk = () => {
+    clearInterval(refresher);
+    clearInterval(ticker);
+    refresher = ticker = null;
+    void wakeLock?.release().catch(() => {});
+    wakeLock = null;
+  };
+  document.addEventListener('fullscreenchange', () => {
+    const active = document.fullscreenElement === shell;
+    fullscreen.textContent = active ? 'Sair da tela cheia' : 'Tela cheia';
+    if (!active) { stopKiosk(); return; }
+    tick();
+    ticker = setInterval(tick, 15000);
+    void keepAwake();
+    // Atualiza a agenda, exceto com detalhes abertos ou alguém preenchendo um campo.
+    refresher = setInterval(() => {
+      const typing = shell.contains(document.activeElement) && document.activeElement.matches('input, select, textarea');
+      if (selected === 'agenda' && !document.hidden && !shell.querySelector('.clinic-drawer') && !typing) {
+        void load(view.day).catch(() => {});
+      }
+    }, 60000);
+  }, {signal});
+  document.addEventListener('visibilitychange', () => void keepAwake(), {signal});
+  signal?.addEventListener('abort', () => {
+    stopKiosk();
+    if (document.fullscreenElement === shell) void document.exitFullscreen();
+  });
   await draw();
   if (!model.procedures.length && canEdit) {
     content.prepend(notice('Primeiros passos: cadastre os profissionais e o expediente (Equipe e expediente), depois os procedimentos.'));

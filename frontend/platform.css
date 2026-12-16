@@ -549,3 +549,11 @@ body.wide-tool .workspace-layout { grid-template-columns: 10rem minmax(0, 1fr); 
 .barber-panel-tag { flex: none; padding: 0 .35rem; border-radius: 6px; background: #22465c; color: #dbe7e2; font-size: .8em; }
 .barber-panel-tag.late { background: #0c4a6e; color: #7dd3fc; }
 .barber-panel .comanda-dialog { color: var(--ink); }
+/* Clinic Manager em tela cheia (TV, totem ou tablet) */
+.clinic-heading { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1.25rem; }
+.clinic-heading-text { flex: 1 1 18rem; }
+.clinic-clock { display: none; margin: 0; font-family: 'Outfit', system-ui, sans-serif; font-weight: 700; font-size: clamp(1.8rem, 3vw, 3rem); line-height: 1; color: var(--green-dark); font-variant-numeric: tabular-nums; }
+.clinic-manager:fullscreen { overflow-y: auto; padding: clamp(.75rem, 1.5vw, 1.5rem); background: var(--paper); }
+.clinic-manager:fullscreen .clinic-clock { display: block; }
+.clinic-manager:fullscreen .clinic-heading-text .muted { display: none; }
+

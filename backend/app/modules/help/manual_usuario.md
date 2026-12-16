@@ -9,7 +9,7 @@
 - A inclusão, alteração e remoção de usuários de uma empresa é feita pela equipe FuturaNext. Para incluir ou remover acessos, escreva para suporte@futuranext.com.br.
 
 ### Segurança e sessão
-- Todo acesso ao portal exige senha e **verificação em duas etapas** (código de seis dígitos de um aplicativo autenticador, como Google Authenticator ou Microsoft Authenticator).
+- O acesso ao portal é feito com e-mail e senha. A **verificação em duas etapas** (código de seis dígitos de um aplicativo autenticador, como Google Authenticator ou Microsoft Authenticator) é opcional para clientes e recomendada: depois de ativada, passa a ser pedida em toda entrada. Para quem já usa o autenticador, ela continua obrigatória.
 - A sessão vale para a aba do navegador. Um link aberto em outra aba pede login de novo e depois volta para o endereço do link.
 - Ao trocar a senha, as outras sessões são encerradas: aparece "A sessão foi substituída. Entre novamente.".
 - Para sair, use o botão "Sair" no topo da tela.
@@ -60,7 +60,8 @@
 - "A senha ultrapassou o limite. Use uma senha um pouco mais curta.": letras com acento ocupam mais espaço; encurte a senha.
 
 ### Verificação em duas etapas (autenticador)
-- No primeiro acesso, clique em "Configurar autenticador", leia o código QR com o aplicativo autenticador (ou use "Mostrar chave para inserção manual") e digite o código gerado.
+- Para ativar: em "Meu perfil" › "Segurança da conta", clique em "Ativar verificação em duas etapas" e depois em "Configurar autenticador"; leia o código QR com o aplicativo autenticador no celular (ou use "Mostrar chave para inserção manual") e digite o código gerado. O lembrete "Recomendado: ative a verificação em duas etapas" no alto do portal leva para lá; "Agora não" esconde o lembrete por 30 dias.
+- Enviar ou remover o certificado digital (Nota fiscal) exige a verificação em duas etapas; a própria tela oferece ativar.
 - Se você já adicionou a chave no aplicativo, use "Já adicionei a chave ao aplicativo". "Gerar nova configuração" substitui as chaves ainda pendentes.
 - "O código não foi aceito. Use o código atual do seu aplicativo.": use o código que está aparecendo agora e confira se o horário do celular está automático.
 - Se perdeu o acesso ao autenticador (troca ou perda do celular), fale com suporte@futuranext.com.br.
@@ -93,7 +94,7 @@
 ### Meu perfil
 - Mostra e-mail, empresa e perfil.
 - Para mudar o nome exibido, edite "Nome completo" e clique em "Salvar nome".
-- "Segurança da conta": link "Alterar senha pelo e-mail" e, se a sessão ainda não foi verificada, o botão "Verificar em duas etapas".
+- "Segurança da conta": link "Alterar senha pelo e-mail" e, se a verificação em duas etapas não estiver ativa, o botão "Ativar verificação em duas etapas".
 
 ## 4. Pagamento da mensalidade
 
