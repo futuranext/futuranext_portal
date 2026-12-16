@@ -158,7 +158,8 @@ function actionButton(label, secondary, feedback, action) {
   return control;
 }
 
-function comandaPanel(model, view, canEdit, save, close) {
+// Exportada para o painel do dia (barber-queue.js). `barber`: início do atendimento e serviços extras.
+export function comandaPanel(model, view, canEdit, save, close, {barber = false} = {}) {
   const slot = model.slots.find((item) => item.id === view.slot && item.kind === 'appointment');
   if (!slot) return null;
   const professional = model.professionals.find((item) => item.id === slot.professional_id);
@@ -180,6 +181,12 @@ function comandaPanel(model, view, canEdit, save, close) {
     const warning = hasCharges ? ' O pagamento registrado será desfeito e os produtos voltam ao estoque.' : '';
     return window.confirm(`${label} para ${slot.label}?${warning}`) ? change(status, message)() : null;
   });
+  const active = ['scheduled', 'confirmed'].includes(slot.status);
+  if (barber && active && !slot.started_at && localInput(slot.starts_at).slice(0, 10) === todayLocal()) {
+    statusButtons.append(actionButton('Iniciar atendimento', false, feedback, () => save(`${path}/start`, {method: 'POST'},
+      'Atendimento iniciado.', {409: 'Este atendimento mudou de situação. Atualize e tente novamente.',
+        422: 'Só é possível iniciar no dia do atendimento, a partir de 1 hora antes.'})));
+  }
   if (slot.status === 'scheduled') statusButtons.append(actionButton('Confirmar', true, feedback, change('confirmed', 'Atendimento confirmado.')));
   if (started && slot.status !== 'completed') {
     statusButtons.append(actionButton(slot.status === 'no_show' || slot.status === 'cancelled'
@@ -190,6 +197,32 @@ function comandaPanel(model, view, canEdit, save, close) {
 
   const productsCents = slot.items.reduce((total, item) => total + item.quantity * item.unit_price_cents, 0);
   const serviceCents = slot.service_price_cents ?? 0;
+  // Serviços extras (Barber Manager): já somados em service_price_cents.
+  const extras = slot.extra_services ?? [];
+  const serviceNames = new Map(model.services.map((item) => [item.id, item.name]));
+  const baseCents = serviceCents - extras.reduce((total, item) => total + item.price_cents, 0);
+  let servicesBlock = null;
+  if (barber) {
+    const rows = [element('div', {class: 'comanda-item'},
+      element('span', {}, `${service?.name ?? 'Serviço agendado'} (agendado)`), element('strong', {}, money(baseCents)))];
+    for (const extra of extras) {
+      const row = element('div', {class: 'comanda-item'},
+        element('span', {}, serviceNames.get(extra.service_id) ?? 'Serviço'), element('strong', {}, money(extra.price_cents)));
+      if (!closed) {
+        row.append(actionButton('Remover', true, feedback, () => save(`${path}/services/${resource(extra.id)}`,
+          {method: 'DELETE'}, 'Serviço removido da comanda.')));
+      }
+      rows.push(row);
+    }
+    const activeServices = model.services.filter((item) => item.active);
+    const extraRequest = createIdempotency();
+    const extraForm = !closed && activeServices.length ? actionForm([optionsField('Serviço', 'service_id',
+      activeServices.map((item) => [item.id, `${item.name} · ${money(item.price_cents)}`]))],
+    'Adicionar serviço', (data) => save(`${path}/services`, {method: 'POST', body: extraRequest({
+      service_id: data.get('service_id'),
+    })}, 'Serviço lançado na comanda.', {409: 'Atendimento cancelado ou com falta não recebe serviços, ou o serviço está inativo.'})) : null;
+    servicesBlock = [element('h3', {}, 'Serviços'), element('div', {class: 'stack compact'}, rows), extraForm];
+  }
   const itemRows = slot.items.map((item) => {
     const offering = offerings.get(item.offering_id);
     const row = element('div', {class: 'comanda-item'},
@@ -219,7 +252,7 @@ function comandaPanel(model, view, canEdit, save, close) {
   const feeBp = method ? slot.payment_fee_bp : null;
   const commissionBp = method ? slot.commission_bp : professional?.commission_bp ?? 0;
   const productBp = method ? slot.product_commission_bp : professional?.product_commission_bp ?? 0;
-  const totals = [['Serviço', money(serviceCents)], ['Produtos', money(productsCents)], ['Total a receber', money(serviceCents + productsCents)]];
+  const totals = [[barber ? 'Serviços' : 'Serviço', money(serviceCents)], ['Produtos', money(productsCents)], ['Total a receber', money(serviceCents + productsCents)]];
   if (method) {
     const serviceFee = share(serviceCents, feeBp);
     const productFee = share(productsCents, feeBp);
@@ -263,12 +296,13 @@ function comandaPanel(model, view, canEdit, save, close) {
       ['Horário', describeTime(slot, localInput(slot.starts_at).slice(0, 10))],
       ['Barbeiro', professional?.name ?? '—'], ['Serviço', service?.name ?? '—'],
       ['Telefone', slot.client_phone ? formatPhone(slot.client_phone) : 'Não informado'],
-      ['Situação', statusLabel[slot.status]],
+      ['Situação', slot.started_at && active ? `Em atendimento desde ${localInput(slot.started_at).slice(11, 16)}` : statusLabel[slot.status]],
     ]),
     phoneForm,
     element('h3', {}, 'Alterar situação'),
     statusButtons.childElementCount ? statusButtons
       : muted('Atendimento cancelado antes do horário. Para atender, crie um novo agendamento.'),
+    ...(servicesBlock ?? []),
     element('h3', {}, 'Produtos consumidos'),
     itemRows.length ? element('div', {class: 'stack compact'}, itemRows) : muted('Nenhum produto lançado.'),
     addForm,
@@ -729,7 +763,7 @@ export async function renderAgenda(target, {tenant, tool, signal, canEdit}) {
   });
   function syncComanda() {
     const body = selected === 'agenda' && view.slot
-      ? comandaPanel(model, view, canEdit, save, () => dialog.close()) : null;
+      ? comandaPanel(model, view, canEdit, save, () => dialog.close(), {barber: tool.slug === 'barbearia'}) : null;
     if (!body) {
       view.slot = '';
       if (dialog.open) dialog.close();
@@ -847,7 +881,7 @@ export async function renderAgenda(target, {tenant, tool, signal, canEdit}) {
       content.replaceChildren(holder);
       void import('./barber-queue.js')
         .then(({renderPanel, renderQueue}) => (selected === 'panel'
-          ? renderPanel(holder, {base, signal: scoped, companyName: tenant.name ?? ''})
+          ? renderPanel(holder, {base, signal: scoped, companyName: tenant.name ?? '', canEdit})
           : renderQueue(holder, {base, signal: scoped, model})))
         .catch((error) => {
           if (!scoped.aborted) holder.replaceChildren(notice(error instanceof UserMessage ? error.message : 'Não foi possível carregar esta aba.', true));

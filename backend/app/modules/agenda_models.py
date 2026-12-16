@@ -195,6 +195,17 @@ class SlotItem(BaseModel):
     unit_price_cents: int
 
 
+class ExtraServiceCreate(Input):
+    service_id: UUID
+    request_id: UUID
+
+
+class SlotExtraService(BaseModel):
+    id: UUID
+    service_id: UUID
+    price_cents: int
+
+
 class HoursInput(Input):
     weekday: int = Field(ge=0, le=6, description="Segunda-feira é 0, domingo é 6.")
     opens_at: time
@@ -274,7 +285,11 @@ class Slot(BaseModel):
     commission_bp: int | None = None
     product_commission_bp: int | None = None
     paid_at: UtcDatetime | None = None
+    started_at: UtcDatetime | None = None
+    wait_until: UtcDatetime | None = None
     items: list[SlotItem] = Field(default_factory=list)
+    # Barber Manager: serviços extras da comanda (já somados em service_price_cents).
+    extra_services: list[SlotExtraService] = Field(default_factory=list)
 
 
 class Conversation(Input):

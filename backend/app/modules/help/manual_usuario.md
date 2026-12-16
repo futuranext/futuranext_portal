@@ -176,6 +176,9 @@ Mostra horário, barbeiro, serviço, telefone e situação. Usuários e administ
 - A comissão do barbeiro é calculada **depois da taxa da maquininha/banco**: comissão do serviço = (valor do serviço − taxa da forma de pagamento) × % de comissão sobre serviços. O mesmo vale para produtos, com o % de comissão sobre produtos.
 - Exemplo: serviço de R$ 100,00 no crédito com taxa de 3% e comissão de 40%: (100 − 3) × 40% = R$ 38,80.
 
+### Serviços extras na comanda
+- Na comanda, a seção "Serviços" mostra o serviço agendado e os extras. Escolha o serviço e clique em "Adicionar serviço" (ex.: chegou para o corte e fez a barba também). O preço do cadastro fica gravado no lançamento e entra no total a receber, na comissão de serviço do barbeiro e no Fechamento. "Remover" tira o extra. Ao registrar falta ou cancelar, os extras saem da comanda.
+
 ### 5.3 Aba Cadastros (administrador edita; usuários só consultam)
 - **Profissionais**: "Nome", "Comissão sobre serviços (%)", "Comissão sobre produtos (%)" e "Profissional ativo". Clique em "Cadastrar profissional" ou "Salvar profissional".
 - **Serviços**: "Nome", "Duração em minutos" (5 a 480), "Preço em reais" e "Serviço ativo". Serviço já usado em agendamentos não pode ser excluído: desmarque "Serviço ativo" para deixar de oferecer e manter o histórico.
@@ -195,6 +198,9 @@ Mostra horário, barbeiro, serviço, telefone e situação. Usuários e administ
 
 ### 5.4.1 Aba Painel (TV, totem ou tablet)
 - Mostra todos os barbeiros numa tela: quem está atendendo (e até que horas), quem está livre, pausas, os próximos horários do dia (só o primeiro nome do cliente; ✓ = confirmado) e a fila da loja com a previsão. Atualiza sozinho a cada 30 segundos e mantém a tela ligada quando o navegador permite.
+- **No horário de cada cliente** o cartão do barbeiro pergunta "Fulano chegou?": "Iniciar atendimento" (o cartão passa a "Atendendo… desde HH:MM") ou "Aguardar mais 10 minutos" (o painel para de perguntar por 10 minutos). Depois da espera aparece também "Registrar falta" (toque duas vezes para confirmar). Até 1 hora depois do horário é possível aguardar; depois, só iniciar ou registrar a falta.
+- **Comanda pelo painel**: toque num horário da lista, ou em "Comanda / finalizar" no atendimento em andamento, para abrir a comanda: situação, serviços extras, produtos e pagamento. "Registrar pagamento e concluir" encerra o atendimento e libera o barbeiro no painel.
+- **Outros dias**: "◀ Dia anterior", "Hoje" e "Próximo dia ▶" mostram a agenda inteira de cada barbeiro no dia escolhido (também em tela cheia). Sem ninguém mexer por 3 minutos, o painel volta sozinho para hoje.
 - Clique em "Tela cheia" para esconder o resto do portal. Endereço para abrir direto no painel: a página da ferramenta com "#painel" no fim (ex.: a página do Barber Manager + #painel).
 - No tablet Android, o app Fully Kiosk Browser deixa o aparelho só no painel; no iPad, use o Acesso Guiado. Recomenda-se um usuário comum (não administrador) para o aparelho.
 

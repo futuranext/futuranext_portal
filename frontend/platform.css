@@ -529,3 +529,23 @@ body.wide-tool .workspace-layout { grid-template-columns: 10rem minmax(0, 1fr); 
 .barber-panel-queue li span + span { margin-left: .5rem; }
 .barber-panel-eta { color: #9fb4ab; }
 .barber-panel-updated.error { color: #fca5a5; }
+.barber-panel-nav { display: flex; flex-wrap: wrap; gap: .4rem; }
+.barber-panel-head .barber-panel-nav .button.secondary:disabled { opacity: .45; }
+.barber-panel > .status-message:empty { display: none; }
+.barber-panel > .status-message { margin: 0; padding: .5rem .8rem; border-radius: 8px; font-size: clamp(.95rem, 1.1vw, 1.2rem); font-weight: 600; }
+.barber-panel > .status-message.success { color: #bbf7d0; background: #14532d; border: 0; }
+.barber-panel > .status-message.error { color: #fecaca; background: #7f1d1d; border: 0; }
+.barber-panel .button.secondary:hover:not(:disabled), .barber-panel .button.secondary:focus-visible { background: #22465c; color: #fff; }
+.barber-panel.other-day .barber-panel-day { color: #fbbf24; font-weight: 700; }
+.barber-panel-detail { color: #dbe7e2; font-size: clamp(.85rem, 1vw, 1.05rem); }
+.barber-panel-actions { display: grid; gap: .4rem; margin: .2rem 0 .3rem; }
+.barber-panel-actions .button { width: 100%; min-height: 2.9rem; font-size: clamp(.95rem, 1.05vw, 1.1rem); }
+.barber-panel-actions .button.secondary { background: transparent; color: #fff; border-color: #6f8a80; }
+.barber-panel-card.arrival { border-top-color: #38bdf8; box-shadow: 0 0 0 2px #38bdf8 inset; }
+.barber-panel-card.arrival .barber-panel-state { color: #7dd3fc; }
+.barber-panel-next li { padding-top: 0; }
+.barber-panel-slot { display: flex; gap: .55rem; align-items: baseline; width: 100%; min-width: 0; padding: .3rem 0 .1rem; border: 0; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.barber-panel-slot:hover span, .barber-panel-slot:focus-visible span { color: #fff; text-decoration: underline; }
+.barber-panel-tag { flex: none; padding: 0 .35rem; border-radius: 6px; background: #22465c; color: #dbe7e2; font-size: .8em; }
+.barber-panel-tag.late { background: #0c4a6e; color: #7dd3fc; }
+.barber-panel .comanda-dialog { color: var(--ink); }

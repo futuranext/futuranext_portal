@@ -392,6 +392,8 @@ def call_next(tenant_id: UUID, tool_slug: AgendaSlug, entry_id: UUID, payload: Q
                 raise
             raise HTTPException(409, "Este barbeiro está ocupado agora. Escolha outro ou aguarde.") from error
         slot = found(slot)
+        if slot["started_at"] is None:  # o cliente está na loja: o atendimento já começa
+            agenda.set_attendance(slot["id"], start, None, "confirmed")
         return found(queue.update(entry_id, status="chamado", slot_id=slot["id"], professional_id=professional_id))
 
 

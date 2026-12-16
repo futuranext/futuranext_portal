@@ -26,9 +26,11 @@ CATALOG_READONLY = {"professional": (), "service": (), "offering": ("stock_quant
 HOURS_FIELDS = "id, professional_id, weekday, opens_at, closes_at, active"
 SLOT_FIELDS = (
     "id, professional_id, service_id, service_price_cents, kind, status, starts_at, ends_at, label, "
-    "client_phone, payment_method, payment_fee_bp, commission_bp, product_commission_bp, paid_at"
+    "client_phone, payment_method, payment_fee_bp, commission_bp, product_commission_bp, paid_at, "
+    "started_at, wait_until"
 )
 ITEM_FIELDS = "id, offering_id, quantity, unit_price_cents"
+EXTRA_FIELDS = "id, service_id, price_cents"
 CONVERSATION_FIELDS = ", ".join(Conversation.model_fields)
 CURRENT_TENANT = "tenant_id = :tenant AND tool_slug = :slug"
 LIST_LIMIT = 600
@@ -270,10 +272,67 @@ class AgendaRepository(Repository):
             grouped[row.pop("slot_id")].append(row)
         return grouped
 
+    def extra_services(self, slot_ids: list[UUID]) -> dict[UUID, list[Record]]:
+        """Serviços extras lançados na comanda (só o Barber Manager usa)."""
+        grouped: dict[UUID, list[Record]] = {slot_id: [] for slot_id in slot_ids}
+        if not slot_ids or self.scope["slug"] != "barbearia":
+            return grouped
+        for row in self._rows(
+            f"SELECT slot_id, {EXTRA_FIELDS} FROM futuranext.agenda_slot_services "
+            f"WHERE {CURRENT_TENANT} AND slot_id = ANY(:ids) ORDER BY created_at, id",
+            **self.scope,
+            ids=list(slot_ids),
+        ):
+            grouped[row.pop("slot_id")].append(row)
+        return grouped
+
     def with_items(self, slot: Record | None) -> Record | None:
         if slot is not None:
-            slot = {**slot, "items": self.items([slot["id"]])[slot["id"]]}
+            slot = {**slot, "items": self.items([slot["id"]])[slot["id"]],
+                    "extra_services": self.extra_services([slot["id"]])[slot["id"]]}
         return slot
+
+    def extra_request(self, request_id: UUID) -> Record | None:
+        return self._one(
+            f"SELECT slot_id, service_id FROM futuranext.agenda_slot_services "
+            f"WHERE {CURRENT_TENANT} AND request_id = :id",
+            **self.scope,
+            id=request_id,
+        )
+
+    def add_extra_service(self, slot_id: UUID, service_id: UUID, price: int, request_id: UUID) -> None:
+        self._one(
+            """INSERT INTO futuranext.agenda_slot_services (
+                tenant_id, tool_slug, slot_id, service_id, price_cents, request_id
+            ) VALUES (:tenant, :slug, :slot, :service, :price, :request)
+            ON CONFLICT (tenant_id, tool_slug, request_id) DO NOTHING RETURNING id""",
+            **self.scope,
+            slot=slot_id,
+            service=service_id,
+            price=price,
+            request=request_id,
+        )
+
+    def delete_extra_service(self, slot_id: UUID, extra_id: UUID) -> bool:
+        return self._one(
+            f"DELETE FROM futuranext.agenda_slot_services "
+            f"WHERE {CURRENT_TENANT} AND slot_id = :slot AND id = :id RETURNING id",
+            **self.scope,
+            slot=slot_id,
+            id=extra_id,
+        ) is not None
+
+    def set_attendance(self, slot_id: UUID, started_at: datetime | None, wait_until: datetime | None,
+                       status: str) -> Record | None:
+        return self._one(
+            f"""UPDATE futuranext.agenda_slots SET started_at = :started, wait_until = :wait, status = :status
+            WHERE {CURRENT_TENANT} AND id = :id AND kind = 'appointment' RETURNING {SLOT_FIELDS}""",
+            **self.scope,
+            id=slot_id,
+            started=started_at,
+            wait=wait_until,
+            status=status,
+        )
 
     def offering_for_sale(self, offering_id: UUID) -> Record | None:
         return self._one(
@@ -315,7 +374,15 @@ class AgendaRepository(Repository):
         ) is not None
 
     def clear_items(self, slot_id: UUID) -> int:
-        """Remove todos os produtos da comanda; o gatilho devolve as quantidades ao estoque."""
+        """Remove os produtos da comanda (o gatilho devolve as quantidades ao estoque) e os serviços
+        extras (o gatilho desconta o valor)."""
+        if self.scope["slug"] == "barbearia":
+            self._rows(
+                f"DELETE FROM futuranext.agenda_slot_services WHERE {CURRENT_TENANT} AND slot_id = :slot "
+                "RETURNING id",
+                **self.scope,
+                slot=slot_id,
+            )
         return len(self._rows(
             "DELETE FROM futuranext.agenda_slot_items "
             f"WHERE {CURRENT_TENANT} AND slot_id = :slot RETURNING id",
@@ -486,7 +553,8 @@ class AgendaRepository(Repository):
         )
         metrics = slots[0] if slots else {}
         items = self.items([slot["id"] for slot in slots])
-        slots = [{**slot, "items": items[slot["id"]]} for slot in slots]
+        extras = self.extra_services([slot["id"] for slot in slots if slot["kind"] == "appointment"])
+        slots = [{**slot, "items": items[slot["id"]], "extra_services": extras.get(slot["id"], [])} for slot in slots]
         return {
             "range_start": first,
             "range_end": last,

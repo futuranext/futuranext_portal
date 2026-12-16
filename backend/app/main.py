@@ -22,6 +22,7 @@ from .first_access_email import ZohoFirstAccessMailer
 from .modules.admin_assistant import router as admin_assistant_router
 from .modules.agenda import router as agenda_router
 from .modules.asaas import AsaasClient, AsaasConfig
+from .modules.barber_attendance import router as barber_desk_router
 from .modules.barber_bot.routes import router as barber_attendance_router
 from .modules.barber_queue import router as barber_queue_router
 from .modules.billing import router as billing_router
@@ -291,6 +292,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(fiscal_router)
     app.include_router(nfse_router)
     app.include_router(barber_queue_router)
+    app.include_router(barber_desk_router)
     app.include_router(agenda_router)
     app.include_router(tool_flow_router)
     app.include_router(billing_router)
