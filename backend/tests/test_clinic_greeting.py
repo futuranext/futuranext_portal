@@ -39,3 +39,16 @@ def test_a_bare_hello_restarts_the_conversation() -> None:
         assert not only_salutation([other]), other
     assert with_greeting("Olá! Aqui é a LK Beauty.", "Olá! Como posso te ajudar hoje?") == (
         "Olá! Aqui é a LK Beauty.\n\nComo posso te ajudar hoje?")
+
+
+def test_short_codes_are_found_and_long_ones_too() -> None:
+    from uuid import uuid4
+
+    from app.modules.clinic_manager.bot import _pick, code
+
+    items = [{"id": uuid4(), "name": "Microagulhamento"}, {"id": uuid4(), "name": "Limpeza de pele"}]
+    assert len(code(items[0]["id"])) == 6
+    assert _pick(items, code(items[1]["id"]))["name"] == "Limpeza de pele"
+    assert _pick(items, str(items[0]["id"]))["name"] == "Microagulhamento"
+    assert _pick(items, "microagulhamento")["name"] == "Microagulhamento"
+    assert _pick(items, "zzzzzz") is None

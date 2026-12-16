@@ -212,3 +212,32 @@ def test_reply_that_skips_the_tools_is_corrected_or_blocked(wa) -> None:
     deliver_new(wa, "Obrigada, até mais tarde então")
     assert run(bot, wa) == "transferred"
     assert "não consegui concluir o agendamento" in sent[-1]["message"]
+
+
+def test_old_time_is_refused_when_preparing(wa) -> None:
+    """Caso de 16/12/2026 (11:04): a IA repetiu os horários das 10:39 e o 11:30 já estava em cima da hora."""
+    from datetime import datetime, timedelta
+
+    provision(wa)
+    team = setup_team(wa)
+    procedure, professional = team["procedure"], team["professional"]
+    wa.client.put(f"{wa.path()}/procedures/{procedure['id']}", headers=wa.who(wa.carol),
+                  json={**{key: procedure[key] for key in (
+                      "name", "category", "duration_minutes", "price_cents", "needs_room", "recommended_sessions",
+                      "session_interval_days")}, "online_booking": True, "professional_ids": [professional["id"]]})
+    chat, sent, seen = Script(), [], []
+    bot = engine(wa, chat, sent)
+    soon = (datetime.now() + timedelta(minutes=5)).strftime("%Y-%m-%dT%H:%M")
+    with wa.platform.owner.begin() as connection:  # o teste anterior passou este contato para a equipe
+        connection.execute(text("""UPDATE clinic_manager.wa_contacts SET mode = 'bot', state = '{}'::jsonb
+            WHERE tenant_id = :tenant AND phone = :phone"""), {"tenant": wa.tenant, "phone": NEW})
+
+    def answer(messages):
+        seen.append(last_tool(messages))
+        return Reply("Qual horário prefere?", Usage("fake-model", 1, 1))
+
+    chat.steps = [call("agendar", {"procedimento_id": procedure["name"], "profissional_id": professional["name"],
+                                   "inicio": soon, "nome_cliente": "Nicole Kiemy Buso"}), answer]
+    deliver_new(wa, "Quero agora")
+    assert run(bot, wa) == "replied"
+    assert seen[-1].startswith("Não foi possível") and "Chame horarios" in seen[-1]

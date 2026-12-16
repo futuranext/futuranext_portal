@@ -179,3 +179,11 @@ Caso: com o fluxo de confirmação única no ar, a IA (gpt-4o-mini) ainda escrev
 - cada ferramenta usada vai para o log (`clinic_bot_tool_ok` / `clinic_bot_tool_refused`, só o nome e o motivo fixo);
 - recusa na hora de gravar o "sim" (horário ocupado, sala, prazo) é explicada pela IA com o motivo do sistema.
 
+### Códigos curtos e horários sempre atuais (16/12/2026, 11:04)
+
+Caso: a IA repetiu os horários de uma mensagem antiga (11:30 já em cima da hora), inventou outros e depois recebeu "não encontrado" ao copiar os ids longos (UUID). No fim, esgotou as tentativas e disse que a equipe continuaria sem passar a conversa. Agora:
+- as ferramentas mostram códigos de 6 caracteres (`code()`, início do UUID) para procedimento, profissional e agendamento; o sistema aceita código curto, UUID ou nome;
+- `agendar` recusa na hora um horário em cima da hora ou ocupado ("chame horarios e ofereça os livres agora");
+- regra da IA: sempre chamar horarios antes de oferecer ou aceitar horário; nunca repetir horários antigos;
+- tentativas esgotadas (agora 8 rodadas) passam de fato a conversa para a equipe (`clinic_bot_rounds_exhausted`).
+
