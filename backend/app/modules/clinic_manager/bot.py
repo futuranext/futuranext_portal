@@ -277,6 +277,8 @@ class Turn:
     last_inbound: datetime
     handoff: str | None = None
     changed: list[str] = field(default_factory=list)
+    # O cliente respondeu "sim" logo depois de uma pergunta de confirmação do atendente: vale como o sim pedido.
+    agreed: bool = False
 
 
 class Tools:
@@ -476,7 +478,7 @@ class Tools:
         if not pending or created is None or self.turn.now - created > PENDING_TTL:
             return ("Não há ação preparada (ou ela expirou). Isto não é um erro: chame agendar, remarcar ou cancelar "
                     "de novo com os mesmos dados, mostre o resumo e pergunte se o cliente confirma.")
-        if self.turn.last_inbound <= created:
+        if self.turn.last_inbound <= created and not self.turn.agreed:
             return ("O cliente ainda não respondeu à pergunta de confirmação. Isto não é um erro e nada foi gravado: "
                     "envie agora o resumo preparado (procedimento, profissional, dia, hora e valor) e pergunte se o "
                     "cliente confirma. Chame confirmar só depois do sim, na próxima mensagem dele.")
@@ -530,7 +532,10 @@ class Tools:
                 "request_id": request, "request_digest": sha256(f"whatsapp:{request}".encode()).hexdigest(),
             })
             enqueue(store.connection, self.turn.tenant, "confirmation", appointment_ref(created))
-        return f"Agendado: {procedure['name']} em {local_day(start)} às {local_time(start)}."
+            person = repo.catalog_item("professionals", staff["id"])
+        return (f"Agendado: {procedure['name']} com {person['name'] if person else 'a profissional'} em "
+                f"{local_day(start)} às {local_time(start)}, "
+                f"valor {money(procedure['price_cents'])}.")
 
     def _move(self, pending: dict[str, Any]) -> str:
         from .routes import _check_time, _room_for
@@ -606,6 +611,26 @@ def only_salutation(messages: list[str]) -> bool:
     return bool(texts) and all(_ONLY_SALUTATION.match(item) for item in texts)
 
 
+_YES = {"sim", "s", "pode", "confirmo", "confirma", "confirmar", "confirmado", "ok", "okay", "isso", "claro", "certo",
+        "fechado", "beleza", "perfeito", "positivo", "quero", "show", "otimo", "combinado", "bora", "uhum", "aham"}
+_YES_FILLER = _YES | {"ser", "mesmo", "com", "certeza", "por", "favor", "pfv", "pf", "agendar", "agenda", "e", "ta",
+                      "esta", "bom", "obrigado", "obrigada", "obg", "vlw", "valeu", "entao", "o", "a", "horario",
+                      "esse", "este", "pra", "para", "mim", "gentileza"}
+
+
+def affirmative(messages: list[str]) -> bool:
+    """Resposta curta de aceite ("sim", "pode", "Sim, pode confirmar", "ok 👍"), sem "não" nem outro pedido."""
+    words = _folded(" ".join(str(item or "") for item in messages)).split()
+    if not words or len(words) > 8 or "nao" in words:
+        return False
+    return any(word in _YES for word in words) and all(word in _YES_FILLER for word in words)
+
+
+def asked_to_confirm(message: str | None) -> bool:
+    folded = _folded(message)
+    return "?" in str(message or "") and any(word in folded for word in ("confirma", "posso agendar", "pode ser", "deseja agendar"))
+
+
 def starts_conversation(contact: Record, now: datetime, salutation: bool = False) -> bool:
     """Primeiro contato ou cliente voltando depois de um intervalo longo: nada foi enviado a ele na última 1 h.
     Conta a última mensagem enviada (não a recebida), para a saudação não se perder quando a resposta é refeita."""
@@ -651,10 +676,11 @@ REGRAS
    não diga se um procedimento é seguro para a condição do cliente. Para gestação, alergias, doenças, uso de
    medicamentos ou reações, diga que a avaliação é feita pelo profissional na clínica e ofereça passar para a equipe.
    Não peça nem registre dados de saúde por aqui.
-3. Para agendar, remarcar ou cancelar: chame a ferramenta, mostre o resumo (procedimento, profissional, dia,
-   hora e valor) e pergunte se o cliente confirma. Só chame confirmar depois de um sim claro do cliente, dado
-   depois desse resumo: um sim anterior (por exemplo, antes de pedir o nome) não vale, pergunte de novo.
-   Nunca chame confirmar na mesma resposta em que preparou a ação.
+3. Para agendar, remarcar ou cancelar: assim que o cliente escolher, chame a ferramenta (agendar, remarcar ou
+   cancelar) NESTA resposta e só então mostre o resumo (procedimento, profissional, dia, hora e valor) com UMA
+   pergunta: "Posso confirmar?". Nunca escreva esse resumo nem pergunte se confirma sem ter chamado a ferramenta.
+   Quando o cliente disser sim, o sistema grava sozinho e envia o comprovante. Pergunte só uma vez.
+   Nunca diga que está agendado, remarcado ou cancelado se a ferramenta confirmar não respondeu isso.
 4. Para quem não tem cadastro, peça o nome completo antes de chamar agendar e passe-o em nome_cliente.
    Se uma ferramenta recusar, explique o motivo com calma (sem dizer que houve erro no sistema) e ofereça a opção
    seguinte.
@@ -793,8 +819,17 @@ class Engine:
             return self._deliver(tenant_id, channel, phone, LIMIT_TEXT, key, ids, attempts, mode="human",
                                  mode_reason="Limite diário do atendente") or "limit"
 
-        salutation = only_salutation([item["text"] for item in items])
+        texts = [item["text"] for item in items]
+        salutation = only_salutation(texts)
         turn = Turn(tenant_id, phone, contact, now, lambda: self.store(tenant_id), last_inbound=now)
+        last_bot = next((row["body"] for row in reversed(history) if row["author"] == "bot"), None)
+        turn.agreed = affirmative(texts) and asked_to_confirm(last_bot)
+        # Sim do cliente com uma ação preparada: o sistema grava na hora e manda o comprovante (sem a IA), assim
+        # basta uma confirmação e a resposta nunca diz "agendado" sem ter gravado.
+        receipt = self._confirm_now(turn, contact) if turn.agreed else None
+        if receipt:
+            log("confirmed", tenant=tenant_id, changed=turn.changed)
+            return self._deliver(tenant_id, channel, phone, receipt, key, ids, attempts) or "replied"
         try:
             reply = self._converse(turn, system_prompt(company, settings, contact, client, now, salutation), history)
         except AIUnavailable as error:
@@ -813,6 +848,26 @@ class Engine:
             return result
         log("replied", tenant=tenant_id, transferred=bool(turn.handoff), changed=turn.changed)
         return "transferred" if turn.handoff else "replied"
+
+    @staticmethod
+    def _confirm_now(turn: Turn, contact: Record) -> str | None:
+        pending = (contact.get("state") or {}).get("pendente") or {}
+        created = pending.get("criado")
+        if not created or turn.now - datetime.fromisoformat(created) > PENDING_TTL:
+            return None
+        result = Tools(turn).t_confirmar()
+        if not turn.changed:
+            return None
+        if result.startswith("Agendado: "):
+            return (f"Pronto, agendamento confirmado! {result.removeprefix('Agendado: ')}\n\n"
+                    "Se precisar remarcar ou cancelar, é só me avisar por aqui.")
+        if result.startswith("Remarcado"):
+            return f"Pronto! {result}\n\nSe precisar de mais alguma coisa, é só me avisar."
+        if result.startswith("Cancelado"):
+            return "Pronto, o agendamento foi cancelado. Se quiser marcar outro horário, é só me avisar."
+        # Recusado na hora de gravar (horário ocupado, em cima da hora…): a IA explica e oferece outra opção.
+        turn.changed.clear()
+        return None
 
     def _converse(self, turn: Turn, prompt: str, history: list[Record]) -> str:
         messages: list[dict[str, Any]] = [{"role": "system", "content": prompt}]

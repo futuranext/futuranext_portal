@@ -162,3 +162,12 @@ Caso: depois do "Sim" do cliente, o atendente respondeu "não consegui localizar
 ### Saudação também no "Oi" (16/12/2026)
 
 Mensagem que é só um cumprimento ("Oi", "Olá", "Bom dia", "Oi, tudo bem?") também conta como conversa nova (`only_salutation`), mesmo menos de 1 h depois da última resposta: a saudação abre a resposta. Caso: "Oi" 1h25 depois da última resposta recebeu só "Olá! Como posso te ajudar hoje?". O intervalo que abre conversa nova passou de 6 h para 1 h (pedido de 16/12/2026).
+
+### Uma confirmação só no WhatsApp (16/12/2026)
+
+Caso (10:21): o cliente precisou dizer "sim" três vezes e, no fim, a IA escreveu "confirmado" sem gravar (log `clinic_bot_replied` com `changed: []`); por isso a reserva não aparecia no portal. Agora:
+- Se a última mensagem do atendente perguntou se confirma e o cliente responde um aceite curto ("sim", "pode", "ok", "Sim, pode confirmar"; sem "não" nem outro pedido), o próprio sistema executa a ação preparada, sem a IA, e envia o comprovante ("Pronto, agendamento confirmado! procedimento com profissional em dia às hora, valor …"). Log `clinic_bot_confirmed`.
+- Se a IA só escreveu o resumo sem preparar, no "sim" ela pode preparar e confirmar na mesma resposta (o sim já foi dado).
+- Se a gravação for recusada (horário ocupado, em cima da hora), a IA explica e oferece outra opção.
+- Regras da IA: chamar agendar antes de mostrar o resumo, perguntar uma vez só e nunca dizer "agendado/confirmado" sem a ferramenta.
+

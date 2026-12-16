@@ -53,10 +53,11 @@ def test_new_client_gives_the_name_and_books_after_the_yes(wa) -> None:
     assert run(bot, wa) == "replied"
     assert "não é um erro" in seen[-1] and "pergunte se o cliente confirma" in seen[-1]
 
-    chat.steps = [call("confirmar", {}), answer]
+    # O "Sim" depois do "Confirma?" grava na hora (sem a IA) e manda o comprovante.
+    chat.steps = []
     deliver_new(wa, "Sim")
     assert run(bot, wa) == "replied"
-    assert seen[-1].startswith("Agendado:")
+    assert sent[-1]["message"].startswith("Pronto, agendamento confirmado!")
     with wa.platform.owner.begin() as connection:
         row = connection.execute(text("""SELECT client.full_name, client.phone FROM clinic_manager.appointments item
             JOIN clinic_manager.clients client ON client.id = item.client_id
@@ -69,7 +70,8 @@ def test_prompt_says_an_earlier_yes_does_not_count() -> None:
     from datetime import UTC, datetime
 
     prompt = system_prompt("Clínica", {"greeting": "", "knowledge": ""}, {"name": "Nicole"}, None, datetime.now(UTC))
-    assert "Nunca chame confirmar na mesma resposta" in prompt and "sem dizer que houve erro" in prompt
+    assert "Pergunte só uma vez" in prompt and "sem dizer que houve erro" in prompt
+    assert "Nunca diga que está agendado" in prompt
 
 
 def test_booking_works_when_the_ai_only_has_the_names(wa) -> None:
@@ -103,8 +105,61 @@ def test_booking_works_when_the_ai_only_has_the_names(wa) -> None:
     assert run(bot, wa) == "replied"
     assert seen[-1].startswith("Preparado:")
 
+    # Resposta que não é um sim simples: vai para a IA, que vê a ação preparada nas instruções e confirma.
     chat.steps = [call("confirmar", {}), answer]
-    deliver_new(wa, "Sim")
+    deliver_new(wa, "Pode confirmar sim, obrigado. Chego 10 min antes")
     assert run(bot, wa) == "replied"
     assert "AÇÃO PREPARADA, AGUARDANDO O SIM DO CLIENTE" in prompts[-1] and procedure["name"] in prompts[-1]
     assert seen[-1].startswith("Agendado:")
+
+
+def test_one_yes_books_even_if_the_ai_only_wrote_the_summary(wa) -> None:
+    """Caso de 16/12/2026 (10:21): a IA escreveu o resumo sem preparar; no "sim" preparou e tentou confirmar
+    na mesma resposta (recusado), perguntou de novo, e no terceiro "sim" disse "confirmado" sem gravar."""
+    provision(wa)
+    team = setup_team(wa)
+    procedure, professional = team["procedure"], team["professional"]
+    wa.client.put(f"{wa.path()}/procedures/{procedure['id']}", headers=wa.who(wa.carol),
+                  json={**{key: procedure[key] for key in (
+                      "name", "category", "duration_minutes", "price_cents", "needs_room", "recommended_sessions",
+                      "session_interval_days")}, "online_booking": True, "professional_ids": [professional["id"]]})
+    chat, sent, seen = Script(), [], []
+    bot = engine(wa, chat, sent)
+    with wa.platform.owner.begin() as connection:
+        before = connection.scalar(text("""SELECT count(*) FROM clinic_manager.appointments WHERE tenant_id = :tenant
+            AND source = 'whatsapp'"""), {"tenant": wa.tenant})
+
+    def answer(messages):
+        seen.append(last_tool(messages))
+        return Reply("Confirma?", Usage("fake-model", 1, 1))
+
+    chat.steps = [call("horarios", {"procedimento_id": procedure["id"], "dia": team["day"].isoformat()}), answer]
+    deliver_new(wa, "Quero horário, sou Nicole Kiemy Buso")
+    assert run(bot, wa) == "replied"
+    slot = seen[-1][0]
+    # A IA só escreve o resumo e pergunta (sem chamar agendar).
+    chat.steps = [lambda messages: Reply(f"Vou agendar às {slot['hora']}. Você confirma esse agendamento?",
+                                         Usage("fake-model", 1, 1))]
+    deliver_new(wa, slot["hora"])
+    assert run(bot, wa) == "replied"
+    # "sim": sem ação preparada, a IA prepara e confirma na mesma resposta, e isso vale (o cliente já disse sim).
+    chat.steps = [call("agendar", {"procedimento_id": procedure["id"], "profissional_id": slot["profissional_id"],
+                                   "inicio": slot["inicio"], "nome_cliente": "Nicole Kiemy Buso"}),
+                  call("confirmar", {}), answer]
+    deliver_new(wa, "sim")
+    assert run(bot, wa) == "replied"
+    assert seen[-1].startswith("Agendado:")
+    with wa.platform.owner.begin() as connection:
+        assert connection.scalar(text("""SELECT count(*) FROM clinic_manager.appointments WHERE tenant_id = :tenant
+            AND source = 'whatsapp'"""), {"tenant": wa.tenant}) == before + 1
+
+
+def test_affirmative_detection() -> None:
+    from app.modules.clinic_manager.bot import affirmative, asked_to_confirm
+
+    for yes in ("sim", "Sim!", "s", "pode", "Pode sim", "pode ser", "ok 👍", "Sim, pode confirmar", "confirmo", "isso mesmo"):
+        assert affirmative([yes]), yes
+    for other in ("não", "sim, mas pode ser às 10h?", "Quero mudar o horário", "Sim não", ""):
+        assert not affirmative([other]), other
+    assert asked_to_confirm("Olá!\n\nMicroagulhamento às 11:30. Posso confirmar?")
+    assert not asked_to_confirm("Temos 11:30 e 11:45. Qual prefere?")

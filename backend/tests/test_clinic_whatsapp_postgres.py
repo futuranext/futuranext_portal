@@ -194,17 +194,19 @@ def test_booking_needs_the_client_confirmation(wa: Clinic) -> None:
         assert connection.scalar(text("SELECT count(*) FROM clinic_manager.appointments WHERE tenant_id = :tenant "
                                       "AND source = 'whatsapp'"), {"tenant": wa.tenant}) == 0
 
-    chat.steps = [call("confirmar", {}), say("Pronto, agendado!")]
+    # Uma confirmação só: o "sim" grava na hora, sem passar pela IA, e o cliente recebe o comprovante.
+    chat.steps = []
     deliver(wa, "Sim, pode confirmar")
     assert run(bot, wa) == "replied"
-    assert sent[-1]["message"] == "Pronto, agendado!"
+    assert sent[-1]["message"].startswith("Pronto, agendamento confirmado! ")
+    assert team["procedure"]["name"] in sent[-1]["message"] and "valor R$" in sent[-1]["message"]
     with wa.platform.owner.begin() as connection:
         booked = connection.execute(text("""SELECT status, source, client_id FROM clinic_manager.appointments
             WHERE tenant_id = :tenant AND source = 'whatsapp'"""), {"tenant": wa.tenant}).all()
         usage = connection.execute(text("""SELECT assistant, model, input_tokens, status FROM clinic_manager.ai_usage
             WHERE tenant_id = :tenant"""), {"tenant": wa.tenant}).all()
     assert [(row.status, str(row.client_id)) for row in booked] == [("scheduled", team["client"]["id"])]
-    assert len(usage) == 6 and all(row.assistant == "whatsapp" and row.status == "ok" for row in usage)
+    assert len(usage) == 4 and all(row.assistant == "whatsapp" and row.status == "ok" for row in usage)
 
     # A recepção vê a conversa, assume e responde; com a equipe no comando, o atendente não responde.
     talks = wa.client.get(f"{wa.path()}/whatsapp/conversations", headers=wa.who(wa.dani)).json()
