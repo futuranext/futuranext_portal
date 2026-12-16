@@ -98,5 +98,6 @@ Em Clientes › Relacionamento (também para a recepção, sem valores): anivers
 
 ## Tela cheia (TV, totem ou tablet)
 - O botão "Tela cheia", no alto do Clinic Manager, mostra a ferramenta inteira sem o restante do portal, com um relógio grande. Todas as abas e os detalhes do atendimento continuam funcionando. Use "Sair da tela cheia" ou a tecla Esc para voltar.
+- No iPhone, o navegador não permite tela cheia de verdade: a ferramenta passa a ocupar toda a janela do navegador (a barra de endereço do Safari pode continuar visível). Use "Sair da tela cheia" para voltar.
 - Em tela cheia, a agenda se atualiza sozinha a cada minuto (menos quando os detalhes de um atendimento estão abertos ou alguém está preenchendo um campo) e a tela do tablet fica ligada quando o navegador permite.
 

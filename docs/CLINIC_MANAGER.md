@@ -146,7 +146,7 @@ Publicar só com autorização. As fases 1 a 5 exigem backup, migrações `0024_
 ## 6.1 Ajustes de 16/12/2026
 
 - **Atendente do WhatsApp, cliente sem cadastro**: em 15/12 um cliente novo informou o nome e o atendente respondeu que "houve um erro" e não agendou. Causa provável (reproduzida em teste; os logs daquela hora se perderam com a troca do contêiner): com o nome, a IA preparou o agendamento e chamou `confirmar` na mesma resposta; a regra exige o sim depois do resumo e recusa, e a IA tratou a recusa como erro. Correção: a recusa explica que não é erro e manda mostrar o resumo e perguntar; o prompt diz que um sim anterior (antes do nome) não vale e que `confirmar` nunca vem na mesma resposta; recusas de ferramentas vão para o log como `clinic_bot_tool_refused` (só ferramenta e motivo fixo, sem dados do cliente). Teste: `test_clinic_whatsapp_newclient_postgres.py`.
-- **Tela cheia**: botão no cabeçalho (Fullscreen API sobre `.clinic-manager`, inclusive o painel de detalhes), relógio, atualização da agenda a cada minuto em tela cheia e Wake Lock. Sem estilo inline (CSP). Não usa código do Barber Manager.
+- **Tela cheia**: botão no cabeçalho (Fullscreen API sobre `.clinic-manager`, inclusive o painel de detalhes; sem a API, como no iPhone, ou se o navegador recusar, a classe `clinic-kiosk` fixa a ferramenta sobre a janela inteira), relógio, atualização da agenda a cada minuto em tela cheia e Wake Lock. Sem estilo inline (CSP). Não usa código do Barber Manager.
 
 ## 7. Sugestões futuras (não implementadas)
 

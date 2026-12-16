@@ -140,9 +140,28 @@ export async function renderClinicManager(target, {tenant, signal, canEdit}) {
       clock, fullscreen),
     navigation, feedback, content);
   target.replaceChildren(shell);
-  fullscreen.addEventListener('click', () => {
-    if (document.fullscreenElement) void document.exitFullscreen();
-    else void shell.requestFullscreen?.().catch(() => {});
+  // iPhone (Safari e Chrome no iOS) não permite tela cheia de uma página: no lugar, a ferramenta cobre a
+  // tela inteira do navegador (classe clinic-kiosk). Vale o mesmo se o navegador recusar o pedido.
+  let pseudo = false;
+  const nativeActive = () => (document.fullscreenElement ?? document.webkitFullscreenElement) === shell;
+  const isActive = () => pseudo || nativeActive();
+  const setPseudo = (on) => {
+    pseudo = on;
+    shell.classList.toggle('clinic-kiosk', on);
+    document.documentElement.classList.toggle('clinic-kiosk-open', on);
+    onModeChange();
+  };
+  fullscreen.addEventListener('click', async () => {
+    if (pseudo) { setPseudo(false); return; }
+    if (nativeActive()) { void (document.exitFullscreen ?? document.webkitExitFullscreen)?.call(document); return; }
+    const request = shell.requestFullscreen ?? shell.webkitRequestFullscreen;
+    try {
+      if (!request) throw new Error('sem suporte');
+      await request.call(shell);
+      if (!nativeActive()) setTimeout(() => { if (!nativeActive()) setPseudo(true); }, 300);
+    } catch {
+      setPseudo(true);
+    }
   });
   let refresher = null;
   let ticker = null;
@@ -150,7 +169,7 @@ export async function renderClinicManager(target, {tenant, signal, canEdit}) {
   const tick = () => { clock.textContent = clockFormat.format(new Date()); };
   const keepAwake = async () => {
     try {
-      if (document.fullscreenElement === shell && !document.hidden && navigator.wakeLock && !wakeLock) {
+      if (isActive() && !document.hidden && navigator.wakeLock && !wakeLock) {
         wakeLock = await navigator.wakeLock.request('screen');
         wakeLock.addEventListener('release', () => { wakeLock = null; });
       }
@@ -165,10 +184,11 @@ export async function renderClinicManager(target, {tenant, signal, canEdit}) {
     void wakeLock?.release().catch(() => {});
     wakeLock = null;
   };
-  document.addEventListener('fullscreenchange', () => {
-    const active = document.fullscreenElement === shell;
+  function onModeChange() {
+    const active = isActive();
     fullscreen.textContent = active ? 'Sair da tela cheia' : 'Tela cheia';
-    if (!active) { stopKiosk(); return; }
+    stopKiosk();
+    if (!active) return;
     tick();
     ticker = setInterval(tick, 15000);
     void keepAwake();
@@ -179,11 +199,14 @@ export async function renderClinicManager(target, {tenant, signal, canEdit}) {
         void load(view.day).catch(() => {});
       }
     }, 60000);
-  }, {signal});
+  }
+  document.addEventListener('fullscreenchange', onModeChange, {signal});
+  document.addEventListener('webkitfullscreenchange', onModeChange, {signal});
   document.addEventListener('visibilitychange', () => void keepAwake(), {signal});
   signal?.addEventListener('abort', () => {
     stopKiosk();
-    if (document.fullscreenElement === shell) void document.exitFullscreen();
+    document.documentElement.classList.remove('clinic-kiosk-open');
+    if (nativeActive()) void (document.exitFullscreen ?? document.webkitExitFullscreen)?.call(document);
   });
   await draw();
   if (!model.procedures.length && canEdit) {
