@@ -12,6 +12,7 @@ from enum import Enum
 from typing import Dict, List, Optional, Tuple
 from datetime import datetime, timedelta
 
+from app.bot.dados_estados import normalizar_uf
 from app.bot.data_extractor import data_extractor
 from app.bot.faq_knowledge import find_topic_by_message, get_faq_topic_by_id
 
@@ -616,7 +617,17 @@ class ConversationFlow:
 
         # FASE 2: já escolheu o campo, agora grava o novo valor
         if campo_edicao:
-            self.conversations[phone]['data'][campo_edicao] = message.strip()
+            novo_valor = message.strip()
+            if campo_edicao == "uf":
+                # A cotação precisa da sigla: "rio de janeiro" vira "RJ".
+                sigla = normalizar_uf(novo_valor)
+                if not sigla:
+                    return ConversationState.COTACAO_EDITANDO, (
+                        "Não reconheci esse estado. Envie a sigla da UF (ex.: *RJ*) "
+                        "ou o nome do estado (ex.: *Rio de Janeiro*)."
+                    )
+                novo_valor = sigla
+            self.conversations[phone]['data'][campo_edicao] = novo_valor
             self.conversations[phone].pop("campo_edicao", None)
 
             self.set_conversation_state(phone, ConversationState.COTACAO_VALIDANDO)

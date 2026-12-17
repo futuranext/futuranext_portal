@@ -194,7 +194,7 @@ export default function CampaignsTab({ rules, editing, setRules }: Props) {
               <Field label="Desconto máximo total (%)" hint="Campanha + contrato da corretora" editing={editing} display={c.descontoMaximo === '' ? 'Sem limite' : `${c.descontoMaximo}%`}>
                 <input type="number" min="0" max="100" step="0.01" value={c.descontoMaximo} onChange={(e) => update(c.id, 'descontoMaximo', number(e.target.value))} className={inputClass} />
               </Field>
-              <Field label="Código de afinidade da campanha" hint="Em branco: usa o código padrão da aba Geral" editing={editing} display={c.codAfinidade || 'Padrão da aba Geral'}>
+              <Field label="Código de afinidade da campanha" hint="Obrigatório: sem ele a campanha não é aplicada (a SwissRe limita o desconto pelo código)" editing={editing} display={c.codAfinidade || 'Não informado: campanha não aplicada'}>
                 <input value={c.codAfinidade} onChange={(e) => update(c.id, 'codAfinidade', e.target.value.trim())} className={inputClass} />
               </Field>
               <Field label="LMI até (na ponta)" hint="Acima disso, não aplica automaticamente" editing={editing} display={brl(c.lmiMaximo)}>

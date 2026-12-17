@@ -50,11 +50,21 @@ def test_incomplete_campaign_is_ignored():
                             hoje=date(2026, 12, 14)) is None
 
 
-def test_blank_affinity_keeps_the_default_code():
-    rules = {"campanhas": [{**CAMPANHA, "codAfinidade": ""}]}
+def test_campaign_without_affinity_code_is_ignored():
+    # A SwissRe recusa o desconto da campanha no código de afinidade padrão (HTTP 400).
+    for afinidade in ("", "  ", None):
+        rules = {"campanhas": [{**CAMPANHA, "codAfinidade": afinidade}]}
+        assert avaliar_campanha(rules, product_id="64014", codigo_utilizacao="52", uf="SP", valor_lmi=1,
+                                hoje=date(2026, 12, 14)) is None
+        assert avaliar_campanha(rules, product_id="64014", codigo_utilizacao="52", uf="SP",
+                                valor_lmi=550000.0, hoje=date(2026, 12, 14)) is None
+
+
+def test_affinity_code_equal_to_the_default_is_accepted_when_filled_in():
+    rules = {"campanhas": [{**CAMPANHA, "codAfinidade": "26"}]}
     result = avaliar_campanha(rules, product_id="64014", codigo_utilizacao="52", uf="SP", valor_lmi=1,
                               hoje=date(2026, 12, 14))
-    assert result["acao"] == "desconto" and result["codAfinidade"] == ""
+    assert result["acao"] == "desconto" and result["codAfinidade"] == "26"
 
 
 def test_campaign_discount_adds_to_broker_contract_up_to_the_cap():

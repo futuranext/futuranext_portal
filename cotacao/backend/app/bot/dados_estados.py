@@ -3,6 +3,10 @@
 Dados de Endereços por Estado (Capital)
 """
 
+from __future__ import annotations
+
+import unicodedata
+
 DADOS_ESTADOS = {
     # Região Norte
     "AC": {
@@ -203,3 +207,28 @@ DADOS_ESTADOS = {
         "cep": "88010-102"
     }
 }
+
+NOMES_ESTADOS = {
+    "ACRE": "AC", "ALAGOAS": "AL", "AMAPA": "AP", "AMAZONAS": "AM", "BAHIA": "BA", "CEARA": "CE",
+    "DISTRITO FEDERAL": "DF", "ESPIRITO SANTO": "ES", "GOIAS": "GO", "MARANHAO": "MA",
+    "MATO GROSSO": "MT", "MATO GROSSO DO SUL": "MS", "MINAS GERAIS": "MG", "PARA": "PA",
+    "PARAIBA": "PB", "PARANA": "PR", "PERNAMBUCO": "PE", "PIAUI": "PI", "RIO DE JANEIRO": "RJ",
+    "RIO GRANDE DO NORTE": "RN", "RIO GRANDE DO SUL": "RS", "RONDONIA": "RO", "RORAIMA": "RR",
+    "SANTA CATARINA": "SC", "SAO PAULO": "SP", "SERGIPE": "SE", "TOCANTINS": "TO",
+}
+
+
+def normalizar_uf(texto) -> str | None:
+    """Sigla da UF a partir da sigla ou do nome do estado ("rio de janeiro", "São Paulo", "rj").
+
+    Devolve None quando não reconhece o estado.
+    """
+    limpo = unicodedata.normalize("NFKD", str(texto or "")).encode("ascii", "ignore").decode()
+    limpo = " ".join(limpo.replace("-", " ").replace(".", "").upper().split())
+    for prefixo in ("ESTADO DO ", "ESTADO DE ", "ESTADO DA ", "ESTADO "):
+        if limpo.startswith(prefixo):
+            limpo = limpo.removeprefix(prefixo)
+            break
+    if limpo in DADOS_ESTADOS:
+        return limpo
+    return NOMES_ESTADOS.get(limpo)
