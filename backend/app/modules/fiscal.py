@@ -97,12 +97,13 @@ def fiscal_status(
                 {"tenant": tenant_id, "series": settings["dps_series"]},
             ) or 1)
         can_edit = repo.can_use_tool(tenant_id, tool_slug, write=True)
+        mfa_verified = session_meets_mfa(repo)
     return FiscalView(
         tool_slug=tool_slug,
         settings=settings,
         certificate=certificate,
         encryption_configured=configured_key(request) is not None,
-        mfa_verified=identity.aal == "aal2",
+        mfa_verified=mfa_verified,
         can_edit=can_edit,
         next_dps_number=next_number,
     )
@@ -137,8 +138,13 @@ def save_fiscal_settings(
     return settings
 
 
-def verify_fiscal_mfa(aal: str) -> None:
-    if aal != "aal2":
+def session_meets_mfa(repo: Repository) -> bool:
+    """aal2, ou sessão por senha de quem não ativou a verificação em duas etapas (futuranext.has_mfa)."""
+    return bool(repo.connection.scalar(text("SELECT futuranext.has_mfa()")))
+
+
+def verify_fiscal_mfa(repo: Repository) -> None:
+    if not session_meets_mfa(repo):
         raise HTTPException(
             403, "Confirme a verificação em duas etapas para gerenciar o certificado."
         )
@@ -155,7 +161,7 @@ def upload_certificate(
 ):
     with tenant_repository(database, identity, tenant_id) as repo:
         require_tool(repo, tenant_id, tool_slug, write=True)
-        verify_fiscal_mfa(identity.aal)
+        verify_fiscal_mfa(repo)
     key = configured_key(request)
     if key is None:
         raise HTTPException(503, "O armazenamento de certificados está indisponível.")
@@ -206,7 +212,7 @@ def remove_certificate(
 ):
     with tenant_repository(database, identity, tenant_id) as repo:
         require_tool(repo, tenant_id, tool_slug, write=True)
-        verify_fiscal_mfa(identity.aal)
+        verify_fiscal_mfa(repo)
         repo.connection.execute(
             text("""
                 DELETE FROM futuranext.fiscal_certificates

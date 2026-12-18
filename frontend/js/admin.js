@@ -1,6 +1,6 @@
 import {api, resource} from './client.js';
 import {members} from './members.js';
-import {requireMfa} from './mfa.js';
+import {needsChallenge, requireMfa} from './mfa.js';
 import {toolRequests, userAccess} from './user-access.js';
 import {actionForm, checkField, combobox, dateTime, element, field, filterField, inputField, link, muted, notice, panel, screen, select, UserMessage} from './ui.js';
 import {boot, isStaff, navigation, view} from './workspace.js';
@@ -283,7 +283,7 @@ void boot('admin', async (context) => {
   navigation(allowedPages);
   if (!allowedPages.some(([, , id]) => id === view)) {
     screen.replaceChildren(notice('Seu perfil não tem acesso a esta tela.', true));
-  } else if (context.aal !== 'aal2') {
+  } else if (await needsChallenge()) {
     await requireMfa(screen);
   } else if (view === 'overview') {
     await overview(canEdit);

@@ -183,11 +183,18 @@ def test_fiscal_http_enforces_licensing_roles_mfa_and_certificate_acl(platform):
         assert saved.json()["companies"][0]["cnpj"] == "12ABC34501DE35"
         assert client.get(emission, headers=alice).json()["settings"] is None
         assert client.get(query_b).json()["settings"] is None
-        # Sem autenticador cadastrado a sessão por senha abre a tela (verificação opcional desde a 0036),
-        # mas o certificado continua exigindo a verificação em duas etapas.
+        # Verificação em duas etapas opcional (0037): sem autenticador, a sessão por senha cumpre a exigência;
+        # quem ativou o autenticador precisa do código também para o certificado.
         opened = client.get(query_a, headers=unverified)
-        assert opened.status_code == 200 and opened.json()["mfa_verified"] is False
-        assert client.put(query_a + "/certificate", headers=unverified, json=payload).status_code == 403
+        assert opened.status_code == 200 and opened.json()["mfa_verified"] is True
+        with platform.owner.begin() as connection:
+            connection.execute(text("INSERT INTO auth.mfa_factors (user_id, status) VALUES (:user, 'verified')"),
+                               {"user": platform.alice})
+        try:
+            assert client.get(query_a, headers=unverified).status_code == 403
+        finally:
+            with platform.owner.begin() as connection:
+                connection.execute(text("DELETE FROM auth.mfa_factors WHERE user_id = :user"), {"user": platform.alice})
         result = client.put(query_a + "/certificate", headers=alice, json=payload)
         assert result.status_code == 200, result.json()
         assert result.json()["status"] == "a_vencer"
@@ -219,7 +226,14 @@ def test_fiscal_http_enforces_licensing_roles_mfa_and_certificate_acl(platform):
         replacement = client.put(query_a + "/certificate", headers=alice, json=new_payload)
         assert replacement.status_code == 200, replacement.json()
         assert replacement.json()["status"] == "vigente"
-        assert client.delete(query_a + "/certificate", headers=unverified).status_code == 403
+        with platform.owner.begin() as connection:
+            connection.execute(text("INSERT INTO auth.mfa_factors (user_id, status) VALUES (:user, 'verified')"),
+                               {"user": platform.alice})
+        try:
+            assert client.delete(query_a + "/certificate", headers=unverified).status_code == 403
+        finally:
+            with platform.owner.begin() as connection:
+                connection.execute(text("DELETE FROM auth.mfa_factors WHERE user_id = :user"), {"user": platform.alice})
         assert client.delete(query_a + "/certificate", headers=alice).status_code == 204
         assert client.get(query_a, headers=alice).json()["certificate"]["status"] == "ausente"
 

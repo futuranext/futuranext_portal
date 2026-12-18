@@ -1,5 +1,6 @@
 import os
 from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -29,6 +30,21 @@ class Platform:
     product_a: UUID
     product_b: UUID
     suffix: str
+
+
+@contextmanager
+def authenticator(owner: Engine, *users: UUID) -> Iterator[None]:
+    """Autenticador verificado (verificação em duas etapas ativada): sessão por senha deixa de bastar (0037)."""
+    with owner.begin() as connection:
+        for user in users:
+            connection.execute(text("INSERT INTO auth.mfa_factors (user_id, status) VALUES (:user, 'verified')"),
+                               {"user": user})
+    try:
+        yield
+    finally:
+        with owner.begin() as connection:
+            for user in users:
+                connection.execute(text("DELETE FROM auth.mfa_factors WHERE user_id = :user"), {"user": user})
 
 
 def add_auth_user(owner: Connection, email: str, *, confirmed: bool = True) -> UUID:
@@ -183,7 +199,7 @@ def test_admin_grants_and_revokes_individual_company_access(platform: Platform) 
         unconfirmed = add_auth_user(
             connection, email_for("pending-access", platform.suffix), confirmed=False
         )
-    with platform.database.session(platform.admin, "aal1") as connection:
+    with authenticator(platform.owner, platform.admin), platform.database.session(platform.admin, "aal1") as connection:
         repo = Repository(connection)
         assert repo.search_accounts(bob_email) == []
         assert not repo.set_account_access(platform.bob, platform.tenant_a, "cliente_admin", True)
@@ -319,13 +335,16 @@ def test_multi_company_switch_still_enforces_selected_tenant(platform: Platform)
         assert repo.get_organization(platform.tenant_a) is None
 
 
-def test_scoped_support_and_admin_require_mfa(platform: Platform) -> None:
+def test_scoped_support_and_admin_require_mfa_once_activated(platform: Platform) -> None:
     for actor in (platform.admin, platform.support):
-        with platform.database.session(actor, "aal1") as connection:
+        with authenticator(platform.owner, actor), platform.database.session(actor, "aal1") as connection:
             repo = Repository(connection)
             assert not repo.has_permission("admin.access")
             assert repo.list_organizations() == []
             assert repo.list_audit() == []
+        # Sem autenticador (verificação opcional, 0037): a sessão por senha basta.
+        with platform.database.session(actor, "aal1") as connection:
+            assert Repository(connection).has_permission("admin.access")
     with platform.database.session(platform.support, "aal2") as connection:
         repo = Repository(connection)
         assert repo.has_permission("admin.access")
@@ -446,7 +465,8 @@ def test_customer_admin_cannot_promote_member(platform: Platform) -> None:
     with platform.owner.begin() as owner:
         user = add_auth_user(owner, email)
     confirm_membership(platform.database, platform.admin, user, platform.tenant_a, email)
-    with platform.database.session(platform.alice, "aal1", platform.tenant_a) as connection:
+    with (authenticator(platform.owner, platform.alice),
+          platform.database.session(platform.alice, "aal1", platform.tenant_a) as connection):
         assert not Repository(connection).has_permission("admin.users.manage")
     with (
         pytest.raises(DBAPIError) as failure,

@@ -24,6 +24,24 @@ export async function needsChallenge() {
   return data.nextLevel === 'aal2' && data.currentLevel !== 'aal2';
 }
 
+// Autenticadores já verificados da conta (verificação em duas etapas ativada).
+export async function verifiedFactors() {
+  const {data, error} = await auth.mfa.listFactors();
+  if (error) throw new UserMessage('Não foi possível consultar seus autenticadores. Tente novamente.');
+  return data.totp;
+}
+
+// Desativar: remove os autenticadores da conta. O Supabase só aceita numa sessão já verificada com o código.
+export async function disableMfa() {
+  for (const factor of await verifiedFactors()) {
+    const {error} = await auth.mfa.unenroll({factorId: factor.id});
+    if (error && error.code !== 'mfa_factor_not_found') {
+      throw new UserMessage('Não foi possível desativar. Saia, entre novamente informando o código e tente de novo.');
+    }
+  }
+  await auth.refreshSession();
+}
+
 function verifyForm(factors, onVerified) {
   const chosen = factors[0].id;
   const options = factors.map((factor, index) => [factor.id, factor.friendly_name || `Autenticador ${index + 1}`]);

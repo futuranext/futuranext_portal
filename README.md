@@ -24,7 +24,7 @@ A solicitação atual do usuário define o escopo. Mudanças rotineiras e revers
 | API | `https://api.futuranext.com.br`, imagem `futuranext-api:13e5d69`, publicada pelo [passo a passo](docs/ATUALIZAR_API.md) |
 | Banco | Supabase PostgreSQL, revisão `0021_cotacao_template` (09/12/2026, API `futuranext-api:aff5b30`, cotação `futuranext-cotacao:aff5b30`, Caddy com upload do template até 11 MB, backup prévio em `/opt/futuranext/deploy-aff5b30.*`; depois API `futuranext-api:5613de8` com o nome do template na URL, backup em `/opt/futuranext/deploy-5613de8.*`); antes `0020_barber_notifications` (08/12/2026); antes `0016_cotacao_seguros` (publicada em 30/11/2026, backup prévio em `/opt/futuranext/deploy-4409055.*`) |
 | Saúde da API | `/health/ready` respondeu com sucesso |
-| Autenticação | Supabase Auth, MFA TOTP obrigatório e troca de senha inicial implementados |
+| Autenticação | Supabase Auth, MFA TOTP opcional (cada pessoa ativa ou desativa em "Meu perfil"; desde 18/12/2026, `0037_mfa_opt_in`) e troca de senha inicial implementados |
 | Exclusão de usuários | Implementada no portal e na API |
 | E-mail inicial | Código publicado e variáveis Zoho presentes dentro do contêiner. Esta revisão conferiu configuração, sem enviar uma mensagem real |
 | Asaas | Criação automática do cliente (`cus_…`) com notificações pagas desativadas. Chave da API e token de webhook configurados no runtime em 17/11/2026. Conferir o webhook no painel Asaas e homologar o checkout |
@@ -167,11 +167,11 @@ O nome histórico da CCP foi mantido conforme o cadastro solicitado. O catálogo
 
 - Supabase Auth guarda senhas, sessões e fatores. A identidade usada é o UUID `sub`.
 - Produção usa JWT com assinatura assimétrica e valida emissor, audiência, validade, papel e claims. O ambiente local permite validação remota contra o Auth local.
-- Toda operação privada com `CurrentUser` exige troca de senha inicial concluída e `aal2`.
+- Toda operação privada com `CurrentUser` exige troca de senha inicial concluída e, para quem ativou um autenticador, `aal2`. Desde 18/12/2026 (`0037_mfa_opt_in`) a verificação em duas etapas é opcional para todos, inclusive a equipe FuturaNext, a área `/admin` e o certificado fiscal: `futuranext.mfa_required()` é verdadeiro só com fator TOTP verificado e `futuranext.has_mfa()` (regras do banco) aceita `aal2` ou sessão por senha de quem não ativou. A 0037 apagou os autenticadores cadastrados até então. Ativar e desativar: "Meu perfil" › Segurança da conta.
 - O token é enviado como Bearer. A sessão do frontend fica em `sessionStorage` por aba.
 - `tenant_repository` consulta `password_session_current` no banco para recusar conta excluída ou sessão de senha inicial substituída.
 - A autorização também é aplicada no PostgreSQL.
-- **Confiar no navegador por 15 dias continua pendente.** Essa evolução precisa definir persistência, prazo absoluto e revogação no servidor, preservando MFA para todas as contas.
+- **Confiar no navegador por 15 dias continua pendente.** Essa evolução precisa definir persistência, prazo absoluto e revogação no servidor, preservando o MFA de quem o ativou.
 
 ### Convite pelo Supabase
 
@@ -785,4 +785,4 @@ Guias antigos mencionam `0009_billing`, entrega manual da senha, ZIP ou desativa
 
 ### Contexto breve para outra IA
 
-> Trabalhe no repositório FuturaNext e leia o README antes de alterar o código. A plataforma é multiempresa, com frontend HTML/JS, API FastAPI e Supabase Auth/PostgreSQL. Preserve RLS, permissões por empresa, MFA obrigatório e fluxos de senha/exclusão. Confira commit, revisão Alembic e estado do ambiente. Pages publica frontend pela main, e a API tem deploy próprio no Droplet. O README mapeia regras, fontes, configuração, testes, operação e pendências. Implemente a solicitação atual, reutilize contratos existentes e informe as verificações e publicações efetivamente concluídas.
+> Trabalhe no repositório FuturaNext e leia o README antes de alterar o código. A plataforma é multiempresa, com frontend HTML/JS, API FastAPI e Supabase Auth/PostgreSQL. Preserve RLS, permissões por empresa, MFA opcional (obrigatório para quem ativou) e fluxos de senha/exclusão. Confira commit, revisão Alembic e estado do ambiente. Pages publica frontend pela main, e a API tem deploy próprio no Droplet. O README mapeia regras, fontes, configuração, testes, operação e pendências. Implemente a solicitação atual, reutilize contratos existentes e informe as verificações e publicações efetivamente concluídas.

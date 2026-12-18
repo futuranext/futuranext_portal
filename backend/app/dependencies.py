@@ -49,8 +49,8 @@ def optional_database(request: Request) -> Database | None:
 
 
 def mfa_required(database: Database | None, identity: Identity) -> bool:
-    """A verificação em duas etapas é opcional só para quem ainda não tem autenticador verificado e não é
-    da equipe FuturaNext (futuranext.mfa_required). Sem como consultar, continua exigida."""
+    """A verificação em duas etapas vale só para quem ativou um autenticador (futuranext.mfa_required),
+    inclusive a equipe FuturaNext. Sem como consultar, continua exigida."""
     if database is None:
         return True
     try:

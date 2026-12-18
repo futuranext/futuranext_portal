@@ -1,5 +1,5 @@
 import {api, auth, resource, session} from './client.js';
-import {requireMfa} from './mfa.js';
+import {disableMfa, requireMfa, verifiedFactors} from './mfa.js';
 import {actionForm, button, combobox, dateTime, definitionList, element, field, inputField, link, muted, notice, panel, roleNames, runAction, screen, select, statusMessage, UserMessage} from './ui.js';
 import {boot, displayName, navigation, showUser, view} from './workspace.js';
 
@@ -47,17 +47,28 @@ async function profile(target, context, tenant) {
   const details = [['E-mail', context.email ?? 'Indisponível']];
   if (tenant) details.push(['Empresa', tenant.name], ['Perfil na empresa', roleNames[tenant.role] ?? tenant.role]);
   if (context.platform_role) details.push(['Perfil FuturaNext', roleNames[context.platform_role] ?? context.platform_role]);
-  const higherAssurance = context.aal === 'aal2';
+  // Verificação em duas etapas opcional para todos: cada pessoa ativa ou desativa aqui.
+  let active = false;
+  try { active = (await verifiedFactors()).length > 0; } catch { active = context.aal === 'aal2'; }
   const security = panel('Segurança da conta',
-    muted(higherAssurance ? 'Verificação em duas etapas ativada: além da senha, cada entrada pede o código do aplicativo autenticador.'
-      : 'Verificação em duas etapas desativada: você entra só com a senha. Recomendamos ativar: ela protege sua conta mesmo que alguém descubra sua senha.'),
+    muted(active ? 'Verificação em duas etapas ativada: além da senha, cada entrada pede o código do aplicativo autenticador.'
+      : 'Verificação em duas etapas desativada: você entra só com a senha. É opcional; se quiser mais proteção, ative abaixo com um aplicativo autenticador no celular.'),
     link('/recuperar-senha', 'Alterar senha pelo e-mail'),
   );
   security.id = 'seguranca';
-  if (!higherAssurance) {
+  const status = statusMessage();
+  if (active) {
+    const turnOff = button('Desativar verificação em duas etapas', true);
+    turnOff.addEventListener('click', runAction(turnOff, status, async () => {
+      if (!confirm('Desativar a verificação em duas etapas? Você passará a entrar só com a senha.')) return null;
+      await disableMfa();
+      location.reload();
+      return 'Verificação em duas etapas desativada.';
+    }));
+    security.append(turnOff, status);
+  } else {
     const stepUp = button('Ativar verificação em duas etapas', true);
     const mfaTarget = element('div', {class: 'stack'});
-    const status = statusMessage();
     stepUp.addEventListener('click', runAction(stepUp, status, () => requireMfa(mfaTarget, {optional: true}), {singleUse: true}));
     security.append(stepUp, status, mfaTarget);
   }
@@ -65,24 +76,6 @@ async function profile(target, context, tenant) {
 }
 
 const toolsPage = '/portal/produtos';
-
-// Lembrete (opcional) para quem entrou só com a senha: some por 30 dias em "Agora não".
-function mfaReminder(context) {
-  if (context.aal === 'aal2' || view === 'profile') return null;
-  const key = `futuranext-mfa-lembrete:${context.user_id}`;
-  let hiddenUntil = 0;
-  try { hiddenUntil = Number(localStorage.getItem(key)) || 0; } catch { /* sem armazenamento */ }
-  if (Date.now() < hiddenUntil) return null;
-  const later = button('Agora não', true);
-  const box = element('div', {class: 'notice mfa-reminder'},
-    element('p', {}, 'Recomendado: ative a verificação em duas etapas para proteger sua conta. É opcional e leva 2 minutos com um aplicativo autenticador no celular.'),
-    element('div', {class: 'form-actions'}, link('/portal/perfil#seguranca', 'Ativar agora', 'button secondary'), later));
-  later.addEventListener('click', () => {
-    try { localStorage.setItem(key, String(Date.now() + 30 * 24 * 3600 * 1000)); } catch { /* sem armazenamento */ }
-    box.remove();
-  });
-  return box;
-}
 
 function portalNavigation(tenant, canQuote = false, selectedTool = null) {
   const entries = [...pages];
@@ -264,7 +257,7 @@ void boot('portal', (initialContext) => {
       sessionStorage.removeItem(key);
     }
 
-    screen.replaceChildren(...[mfaReminder(context), picker, message && notice(message), invitationList, viewTarget].filter(Boolean));
+    screen.replaceChildren(...[picker, message && notice(message), invitationList, viewTarget].filter(Boolean));
     request = new AbortController();
     const {signal} = request;
     void scopedView(viewTarget, context, tenant, signal).catch((error) => {

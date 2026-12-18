@@ -1,4 +1,4 @@
-"""Verificação em duas etapas opcional para quem ainda não cadastrou autenticador (16/12/2026)."""
+"""Verificação em duas etapas opcional (0036 para clientes, 0037 para todos, inclusive a equipe)."""
 
 from uuid import UUID
 
@@ -46,7 +46,7 @@ def test_client_without_authenticator_enters_with_password_only(postgres_platfor
         assert client.get("/api/v1/auth/context").status_code == 200
 
 
-def test_who_has_an_authenticator_or_is_staff_still_needs_it(postgres_platform: Platform) -> None:
+def test_only_who_activated_an_authenticator_needs_it(postgres_platform: Platform) -> None:
     platform = postgres_platform
     factor(platform, platform.alice, "verified")
     try:
@@ -59,8 +59,17 @@ def test_who_has_an_authenticator_or_is_staff_still_needs_it(postgres_platform: 
     finally:
         factor(platform, platform.alice, None)
 
-    # Equipe FuturaNext: sempre, mesmo sem autenticador cadastrado.
+    # Equipe FuturaNext (0037): também opcional; sem autenticador entra só com a senha, inclusive no /admin.
     factor(platform, platform.admin, None)
     with client_for(platform, platform.admin) as client:
-        assert client.get("/api/v1/auth/context").status_code == 403
-        assert client.get("/api/v1/admin/clients").status_code == 403
+        assert client.get("/api/v1/auth/context").status_code == 200
+        assert client.get("/api/v1/admin/clients").status_code == 200
+    factor(platform, platform.admin, "verified")
+    try:
+        with client_for(platform, platform.admin) as client:
+            assert client.get("/api/v1/admin/clients").status_code == 403
+        with client_for(platform, platform.admin, "aal2") as client:
+            assert client.get("/api/v1/admin/clients").status_code == 200
+    finally:
+        factor(platform, platform.admin, None)
+
