@@ -137,13 +137,37 @@ class ClinicRepository:
 
     # --- Clientes ------------------------------------------------------------------------------
 
-    def clients(self, search: str = "", limit: int = 200) -> list[Record]:
+    def clients(self, search: str = "", limit: int | None = 200, procedure_id: UUID | None = None,
+                with_package: bool = False) -> list[Record]:
+        """Busca de clientes. `procedure_id`: fez/agendou o procedimento ou tem pacote dele; `with_package`: só quem
+        tem pacote ativo com sessões livres (do procedimento, se escolhido). `total` = quantos atendem ao filtro."""
         digits = "".join(char for char in search if char.isdigit())
         return self._all(f"""
             SELECT client.id, {', '.join('client.' + name for name in CLIENT_FIELDS)}, client.created_at,
                    stats.last_visit, stats.next_visit, coalesce(stats.visits, 0) AS visits,
-                   coalesce(stats.no_shows, 0) AS no_shows
+                   coalesce(stats.no_shows, 0) AS no_shows, pkg.packages, pkg.package_sessions,
+                   count(*) OVER () AS total
             FROM clinic_manager.clients client
+            LEFT JOIN LATERAL (
+                SELECT count(*)::int AS packages, coalesce(sum(live.free_sessions), 0)::int AS package_sessions
+                FROM (
+                    SELECT package.sessions_total
+                           - (SELECT count(*) FROM clinic_manager.appointments booked
+                              WHERE booked.tenant_id = package.tenant_id AND booked.package_id = package.id
+                                AND booked.status IN ('completed', 'no_show', 'scheduled', 'confirmed', 'checked_in'))
+                           - coalesce((SELECT sum(used.quantity) FROM clinic_manager.sale_items used
+                              JOIN clinic_manager.sales sale ON sale.tenant_id = used.tenant_id AND sale.id = used.sale_id
+                              WHERE used.tenant_id = package.tenant_id AND used.session_package_id = package.id
+                                AND sale.status <> 'cancelled'), 0) AS free_sessions
+                    FROM clinic_manager.packages package
+                    WHERE package.tenant_id = client.tenant_id AND package.client_id = client.id
+                      AND package.status = 'active'
+                      AND (package.expires_on IS NULL
+                           OR package.expires_on >= (now() AT TIME ZONE 'America/Sao_Paulo')::date)
+                      AND (CAST(:procedure AS uuid) IS NULL OR package.procedure_id = CAST(:procedure AS uuid))
+                ) live
+                WHERE live.free_sessions > 0
+            ) pkg ON true
             LEFT JOIN LATERAL (
                 SELECT max(starts_at) FILTER (WHERE status = 'completed') AS last_visit,
                        min(starts_at) FILTER (WHERE status IN ('scheduled', 'confirmed') AND starts_at >= now())
@@ -157,9 +181,19 @@ class ClinicRepository:
               AND (:search = '' OR lower(client.full_name) LIKE '%' || lower(:search) || '%'
                    OR lower(client.social_name) LIKE '%' || lower(:search) || '%'
                    OR (:digits <> '' AND (client.phone LIKE '%' || :digits || '%' OR client.cpf = :digits)))
+              AND (NOT :with_package OR pkg.packages > 0)
+              AND (CAST(:procedure AS uuid) IS NULL OR EXISTS (
+                       SELECT 1 FROM clinic_manager.appointments done
+                       WHERE done.tenant_id = client.tenant_id AND done.client_id = client.id
+                         AND done.procedure_id = CAST(:procedure AS uuid) AND done.status <> 'cancelled')
+                   OR EXISTS (
+                       SELECT 1 FROM clinic_manager.packages owned
+                       WHERE owned.tenant_id = client.tenant_id AND owned.client_id = client.id
+                         AND owned.procedure_id = CAST(:procedure AS uuid)))
             ORDER BY client.active DESC, lower(client.full_name), client.id
-            LIMIT {int(limit)}
-        """, search=search.strip(), digits=digits if len(digits) >= 4 else "")
+            {f"LIMIT {int(limit)}" if limit else ""}
+        """, search=search.strip(), digits=digits if len(digits) >= 4 else "", procedure=procedure_id,
+            with_package=with_package)
 
     def client(self, client_id: UUID) -> Record | None:
         return self._one(f"""

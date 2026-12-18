@@ -9,10 +9,11 @@ O Clinic Manager é a ferramenta da clínica no portal da FuturaNext. As abas fi
 - Situações: Agendado → Confirmado → Chegou → Concluído. "Falta" e "Concluído" só depois do horário de início. "Cancelar ou remarcar" fica no cartão do atendimento; remarcar volta a situação para Agendado.
 - "Bloquear horário": reserva um período do profissional (almoço, reunião, folga).
 - O aviso "Anamnese pendente" indica que o procedimento exige ficha de saúde válida e o cliente ainda não tem.
-- O botão "Comanda" aparece no atendimento em andamento ou concluído e abre a comanda dele.
+- No painel do atendimento (agendado, confirmado, em andamento ou concluído), o botão "Abrir comanda" abre a comanda dele. Não é preciso registrar a chegada antes. Ao fechar a comanda, o atendimento que já começou fica concluído automaticamente.
 
 ## Clientes
-- Busque por nome, celular ou CPF. "Abrir" mostra o cadastro com as abas "Cadastro e histórico", "Prontuário", "Pacotes" e "Orçamentos".
+- A lista de clientes tem filtros: busca por nome, celular ou CPF; procedimento (quem fez, agendou ou tem pacote dele); "Só com pacote ativo" (quem ainda tem sessões livres); e "Mostrar" 10 (padrão), 25, 50 ou todos. A coluna Pacote mostra as sessões livres.
+- "Abrir" mostra a ficha completa do cliente numa janela na frente da tela (Cadastro e histórico, Prontuário, Pacotes, Saldo, Clube, Orçamentos). Na agenda, o botão "Ficha do cliente" no painel do atendimento abre a mesma janela, sem sair da agenda.
 - "Contato autorizado": marque WhatsApp e/ou e-mail só se o cliente autorizou; lembretes e e-mails só vão para quem autorizou.
 - Prontuário: só o administrador e profissionais com "Usuário do portal" ligado no cadastro do profissional veem anamnese, evolução, fotos e documentos. A recepção não vê. Evoluções e fichas não são editadas nem apagadas: para corrigir, registre uma nova anotação.
 - Fotos e documentos: JPG, PNG, WEBP ou PDF de até 5 MB.
@@ -25,7 +26,8 @@ O Clinic Manager é a ferramenta da clínica no portal da FuturaNext. As abas fi
 ## Comandas e caixa
 - A comanda do atendimento já vem com o procedimento. Inclua produtos, procedimentos extras ou o pacote do cliente, aplique desconto e registre os pagamentos (dinheiro, Pix, débito, crédito à vista ou parcelado).
 - "Fechar comanda" só funciona quando os pagamentos somam o total; produtos vendidos saem do estoque ao fechar. Comanda fechada não muda.
-- "Caixa do dia" mostra recebido, taxas e líquido por forma de pagamento.
+- Não existe abertura nem fechamento de caixa: as comandas podem ser fechadas a qualquer momento. "Caixa do dia" é só o resumo do dia, com recebido, taxas e líquido por forma de pagamento.
+- Cliente com pacote: lance o pacote na ficha do cliente (aba Pacotes) antes de abrir a comanda; aí a sessão entra com valor zero e é descontada do pacote. Se a comanda já foi aberta sem o pacote, remova o item do procedimento e inclua de novo com "usar sessão já paga" marcado.
 - "Enviar recibo por e-mail" fica na comanda fechada com cliente.
 
 ## Estoque

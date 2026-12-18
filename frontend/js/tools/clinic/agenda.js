@@ -30,6 +30,11 @@ function entryCard(item, model, view, save) {
     cancel.addEventListener('click', runAction(cancel, status, () => save(`/blocks/${resource(item.id)}/cancel`, {method: 'POST'}, 'Bloqueio liberado.')));
     actions.append(cancel);
   }
+  if (!isBlock && item.client_id && view.openClient) {
+    const profile = button('Ficha do cliente', true);
+    profile.addEventListener('click', () => view.openClient(item.client_id));
+    actions.append(profile);
+  }
   if (!isBlock) {
     for (const [next, label] of nextActions[item.status] ?? []) {
       const control = button(label, next !== 'confirmed' && next !== 'completed');
@@ -37,8 +42,9 @@ function entryCard(item, model, view, save) {
         {method: 'PATCH', body: {status: next}}, `${statusLabel[next]}.`)));
       actions.append(control);
     }
-    if (['checked_in', 'completed'].includes(item.status) && view.openSale) {
-      const sale = button('Comanda', item.status === 'checked_in');
+    // A comanda abre em qualquer atendimento ativo, sem caixa a abrir; ao fechá-la o atendimento é concluído.
+    if (['scheduled', 'confirmed', 'checked_in', 'completed'].includes(item.status) && view.openSale) {
+      const sale = button(item.status === 'completed' ? 'Comanda' : 'Abrir comanda', item.status === 'completed');
       sale.addEventListener('click', () => view.openSale(item.id));
       actions.append(sale);
     }

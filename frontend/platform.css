@@ -371,6 +371,14 @@ body.wide-tool .workspace-wrap { width: min(100% - 2rem, 112rem); }
 .clinic-drawer-top { display: flex; align-items: center; justify-content: space-between; gap: .6rem; }
 .clinic-drawer-top h3 { font-size: 1.1rem; }
 .clinic-drawer-close { min-height: 2.2rem; padding: .25rem .8rem; }
+/* Ficha do cliente do Clinic Manager em janela (pop-up), aberta pela lista de clientes e pela agenda. */
+.clinic-client-dialog { width: min(60rem, calc(100vw - 2rem)); max-height: calc(100vh - 2rem); padding: 0; border: 0; border-radius: 12px; background: #fff; color: var(--ink); overflow: auto; box-shadow: 0 18px 48px rgb(0 0 0 / .3); }
+.clinic-client-dialog::backdrop { background: rgb(15 23 20 / .55); }
+.clinic-client-card { padding: 0 clamp(.9rem, 2vw, 1.4rem) clamp(.9rem, 2vw, 1.4rem); }
+.clinic-client-head { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; justify-content: space-between; gap: .75rem; padding: clamp(.8rem, 2vw, 1.1rem) 0 .6rem; background: #fff; border-bottom: 1px solid var(--border); }
+.clinic-client-head h2 { margin: 0; font-size: clamp(1.1rem, 1.6vw, 1.35rem); overflow-wrap: anywhere; }
+.clinic-client-filters { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); gap: .6rem 1rem; align-items: end; }
+.clinic-client-filters .check { padding-bottom: .6rem; }
 @media (max-width: 720px) {
   .clinic-nav { position: static; }
   .clinic-month { gap: .2rem; }

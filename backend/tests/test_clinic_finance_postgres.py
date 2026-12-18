@@ -5,7 +5,8 @@ import secrets
 from collections.abc import Iterator
 from datetime import datetime, timedelta
 from typing import ClassVar
-from uuid import UUID
+from urllib.parse import urlencode
+from uuid import UUID, uuid4
 
 import pytest
 import test_postgres
@@ -180,6 +181,76 @@ def test_sale_from_appointment_to_reports(finance: Clinic) -> None:
     staff = call(finance, "GET", f"/client-insights?from={today - timedelta(days=30)}&to={today + timedelta(days=60)}",
                  finance.dani)  # recepção vê relacionamento, sem valores
     assert staff["heatmap"] == wide["heatmap"] and "gross_cents" not in staff
+
+
+def test_closing_the_sale_finishes_the_appointment(finance: Clinic) -> None:
+    """Pedido da LK (17/12): comanda direto do atendimento confirmado, sem abrir caixa; fechar conclui."""
+    team = setup_team(finance)
+    started, later = (book(finance, team, hour).json() for hour in ("09:00", "10:00"))
+
+    def status_of(appointment_id: str) -> str:
+        with finance.platform.owner.begin() as connection:
+            return connection.execute(text("SELECT status FROM clinic_manager.appointments WHERE id = :id"),
+                                      {"id": appointment_id}).scalar_one()
+
+    with finance.platform.owner.begin() as connection:  # o primeiro já começou (há 1 hora)
+        connection.execute(text("""UPDATE clinic_manager.appointments SET status = 'confirmed',
+            starts_at = now() - interval '1 hour', ends_at = now() - interval '30 minutes' WHERE id = :id"""),
+            {"id": started["id"]})
+    for appointment, expected in ((started, "completed"), (later, "scheduled")):
+        sale = call(finance, "POST", "/sales", finance.dani, {"appointment_id": appointment["id"]}, 201)
+        call(finance, "POST", f"/sales/{sale['id']}/payments", finance.dani,
+             {"method": "pix", "amount_cents": sale["total_cents"]}, 201)
+        assert call(finance, "POST", f"/sales/{sale['id']}/close", finance.dani)["status"] == "closed"
+        assert status_of(appointment["id"]) == expected
+
+
+def test_closing_the_sale_takes_one_session_of_the_package(finance: Clinic) -> None:
+    """Pacote de 10 sessões: o atendimento marcado sem o pacote baixa 1 sessão pela comanda; o marcado com o
+    pacote baixa ao concluir (fechar a comanda conclui). Nos dois casos a sessão sai com valor zero, uma vez só."""
+    team = setup_team(finance)
+    package = call(finance, "POST", "/packages", finance.dani, {"client_id": team["client"]["id"],
+        "procedure_id": team["procedure"]["id"], "sessions_total": 10, "price_cents": 100000}, 201)
+    plain = book(finance, team, "09:00").json()
+    booked = book(finance, team, "10:00", package_id=package["id"]).json()
+    with finance.platform.owner.begin() as connection:  # os dois já começaram
+        for hours, appointment in ((4, plain), (2, booked)):
+            connection.execute(text("""UPDATE clinic_manager.appointments SET status = 'confirmed',
+                starts_at = now() - make_interval(hours => :hours), ends_at = now() - make_interval(hours => :hours - 1)
+                WHERE id = :id"""), {"hours": hours, "id": appointment["id"]})
+
+    def left() -> int:
+        rows = call(finance, "GET", f"/clients/{team['client']['id']}/packages", finance.dani)
+        return next(row for row in rows if row["id"] == package["id"])["sessions_left"]
+
+    assert left() == 9  # a sessão marcada com o pacote fica reservada
+    for appointment in (plain, booked):
+        sale = call(finance, "POST", "/sales", finance.dani, {"appointment_id": appointment["id"]}, 201)
+        assert sale["total_cents"] == 0
+        assert call(finance, "POST", f"/sales/{sale['id']}/close", finance.dani)["status"] == "closed"
+    assert left() == 8
+
+
+def test_client_list_filters_by_package_and_procedure(finance: Clinic) -> None:
+    """Lista de clientes (pedido 17/12): só com pacote ativo, por procedimento, quantidade e total."""
+    team = setup_team(finance)
+    tag = uuid4().hex[:6]
+    owner, other = (call(finance, "POST", "/clients", finance.dani, {"full_name": f"{name} {tag}"}, 201)
+                    for name in ("Ana Pacote", "Bia Avulsa"))
+    call(finance, "POST", "/packages", finance.dani, {"client_id": owner["id"],
+         "procedure_id": team["procedure"]["id"], "sessions_total": 10, "price_cents": 100000}, 201)
+
+    def names(**query) -> list[str]:
+        rows = call(finance, "GET", f"/clients?{urlencode({'search': tag, **query})}", finance.dani)
+        return [row["full_name"] for row in rows]
+
+    assert names() == [owner["full_name"], other["full_name"]]
+    assert names(with_package="true") == [owner["full_name"]]
+    assert names(procedure_id=team["procedure"]["id"]) == [owner["full_name"]]
+    assert names(limit=1) == [owner["full_name"]]
+    first = call(finance, "GET", f"/clients?{urlencode({'search': tag, 'limit': 1})}", finance.dani)[0]
+    assert first["total"] == 2 and first["packages"] == 1 and first["package_sessions"] == 10
+    assert len(names(limit=0)) == 2
 
 
 def test_packages_are_charged_once_and_sessions_are_free(finance: Clinic) -> None:

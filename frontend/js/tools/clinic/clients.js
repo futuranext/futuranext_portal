@@ -1,7 +1,7 @@
 // Clientes do Clinic Manager: busca, cadastro, consentimento de contato e histórico.
 import {api, resource} from '../../client.js';
 import {actionForm, button, checkField, definitionList, element, field, inputField, panel, select, UserMessage} from '../../ui.js';
-import {badge, dateLabel, formatPhone, hour, humanConversations, humanTag, money, statusLabel, table, toCents} from './common.js';
+import {activeOnly, badge, dateLabel, formatPhone, hour, humanConversations, humanTag, money, statusLabel, table, toCents} from './common.js';
 import {budgetsPanel, clinicalPanel, packagesPanel} from './records.js';
 import {clientClubPanel} from './growth.js';
 
@@ -86,42 +86,31 @@ async function creditsPanel(base, item, canEdit, signal, again) {
   return element('div', {class: 'stack'}, ...parts);
 }
 
-export async function clientsView(base, signal, save, model, canEdit) {
-  const results = element('div', {class: 'stack'});
-  const detail = element('div', {class: 'stack'});
-  const search = element('input', {type: 'search', placeholder: 'Nome, celular ou CPF', 'aria-label': 'Buscar cliente', maxlength: 80});
-  let timer;
+// Ficha do cliente numa janela (pop-up) na frente da tela: aberta pela lista de clientes e pela agenda.
+export async function openClientDialog(base, id, {signal, save, model, canEdit, onChange, start = 'history'}) {
+  const host = document.querySelector('.clinic-manager') ?? document.body;
+  host.querySelector('.clinic-client-dialog')?.remove();
+  const title = element('h2', {id: 'clinic-client-title'}, 'Cliente');
+  const close = element('button', {type: 'button', class: 'button secondary'}, 'Fechar');
+  const body = element('div', {class: 'stack'}, element('p', {class: 'muted'}, 'Carregando…'));
+  const dialog = element('dialog', {class: 'clinic-client-dialog', 'aria-labelledby': 'clinic-client-title'},
+    element('div', {class: 'clinic-client-card stack'}, element('div', {class: 'clinic-client-head'}, title, close), body));
+  close.addEventListener('click', () => dialog.close());
+  dialog.addEventListener('click', (event) => { if (event.target === dialog) dialog.close(); });
+  dialog.addEventListener('close', () => dialog.remove());
+  host.append(dialog);
+  dialog.showModal();
 
-  // Clientes com a conversa do WhatsApp na mão da equipe ganham a etiqueta "Atendimento humano".
-  let human = new Map();
-  const humanOf = (item) => human.get(item.id) ?? human.get(item.phone);
-  const refreshHuman = async () => {
-    const items = await humanConversations(base, signal);
-    human = new Map(items.flatMap((row) => [[row.client_id, row], [row.phone, row]]).filter(([key]) => key));
-  };
+  const human = new Map((await humanConversations(base, signal).catch(() => []))
+    .flatMap((row) => [[row.client_id, row], [row.phone, row]]).filter(([key]) => key));
 
-  async function open(id) {
+  async function render(key) {
     const item = await api(`${base}/clients/${resource(id)}`, {signal});
-    if (signal?.aborted) return;
+    if (signal?.aborted || !dialog.open) return;
+    title.textContent = item.full_name;
     const section = element('div', {class: 'stack'});
     const sections = [['history', 'Cadastro e histórico'], ['clinical', 'Prontuário'], ['packages', 'Pacotes'], ['credits', 'Saldo'], ['club', 'Clube'], ['budgets', 'Orçamentos']];
     const nav = element('nav', {class: 'form-actions clinic-tabs', 'aria-label': 'Ficha do cliente'});
-    const show = async (key) => {
-      for (const control of nav.children) control.setAttribute('aria-current', control.dataset.key === key ? 'page' : 'false');
-      const again = () => show(key);
-      if (key === 'history') section.replaceChildren(overview);
-      else if (key === 'clinical') section.replaceChildren(await clinicalPanel(base, item, canEdit, signal));
-      else if (key === 'packages') section.replaceChildren(await packagesPanel(base, item, model, signal, again));
-      else if (key === 'credits') section.replaceChildren(await creditsPanel(base, item, canEdit, signal, again));
-      else if (key === 'club') section.replaceChildren(await clientClubPanel(base, item, signal));
-      else section.replaceChildren(await budgetsPanel(base, model, signal, again, item));
-    };
-    for (const [key, label] of sections) {
-      const control = button(label, true);
-      control.dataset.key = key;
-      control.addEventListener('click', () => void show(key));
-      nav.append(control);
-    }
     const overview = element('div', {class: 'stack'},
       definitionList([
         ['Celular', formatPhone(item.phone) || '—'], ['E-mail', item.email || '—'],
@@ -132,47 +121,101 @@ export async function clientsView(base, signal, save, model, canEdit) {
       element('details', {class: 'clinic-disclosure'}, element('summary', {}, 'Editar cadastro'),
         actionForm(clientFields(item), 'Salvar cliente', async (data) => {
           await save(`/clients/${resource(item.id)}`, {method: 'PUT', body: clientBody(data)}, 'Cliente salvo.', 'Já existe um cliente com este CPF.', {stay: true});
-          await list();
-          await open(item.id);
+          await onChange?.();
+          await render('history');
         })));
-    const talk = humanOf(item);
-    detail.replaceChildren(panel(item.full_name,
+    const show = async (tab) => {
+      for (const control of nav.children) control.setAttribute('aria-current', control.dataset.key === tab ? 'page' : 'false');
+      const again = async () => { await show(tab); await onChange?.(); };
+      if (tab === 'history') section.replaceChildren(overview);
+      else if (tab === 'clinical') section.replaceChildren(await clinicalPanel(base, item, canEdit, signal));
+      else if (tab === 'packages') section.replaceChildren(await packagesPanel(base, item, model, signal, again));
+      else if (tab === 'credits') section.replaceChildren(await creditsPanel(base, item, canEdit, signal, again));
+      else if (tab === 'club') section.replaceChildren(await clientClubPanel(base, item, signal));
+      else section.replaceChildren(await budgetsPanel(base, model, signal, again, item));
+    };
+    for (const [tab, label] of sections) {
+      const control = button(label, true);
+      control.dataset.key = tab;
+      control.addEventListener('click', () => void show(tab));
+      nav.append(control);
+    }
+    const talk = human.get(item.id) ?? human.get(item.phone);
+    body.replaceChildren(
       talk ? element('p', {class: 'clinic-human'}, humanTag(talk.mode_reason),
         element('span', {}, ' Conversa do WhatsApp com a equipe (aba WhatsApp › Conversas).')) : null,
-      nav, section));
-    await show('history');
-    detail.querySelector('h2')?.focus?.();
+      nav, section);
+    await show(key);
   }
+
+  try {
+    await render(start);
+  } catch (error) {
+    body.replaceChildren(element('p', {class: 'status-message error'}, error instanceof UserMessage ? error.message : 'Não foi possível abrir a ficha do cliente.'));
+  }
+  close.focus();
+}
+
+const PAGE_SIZES = [['10', '10'], ['25', '25'], ['50', '50'], ['0', 'Todos']];
+
+export async function clientsView(base, signal, save, model, canEdit) {
+  const results = element('div', {class: 'stack'});
+  const search = element('input', {type: 'search', placeholder: 'Nome, celular ou CPF', 'aria-label': 'Buscar cliente', maxlength: 80});
+  const procedure = select([['', 'Todos os procedimentos'], ...activeOnly(model.procedures).map((item) => [item.id, item.name])],
+    {'aria-label': 'Procedimento'});
+  const onlyPackage = element('input', {type: 'checkbox', 'aria-label': 'Só clientes com pacote ativo'});
+  const size = select(PAGE_SIZES, {'aria-label': 'Quantos clientes mostrar'}, '10');
+  let timer;
+
+  // Clientes com a conversa do WhatsApp na mão da equipe ganham a etiqueta "Atendimento humano".
+  let human = new Map();
+  const humanOf = (item) => human.get(item.id) ?? human.get(item.phone);
+  const refreshHuman = async () => {
+    const items = await humanConversations(base, signal);
+    human = new Map(items.flatMap((row) => [[row.client_id, row], [row.phone, row]]).filter(([key]) => key));
+  };
+  const open = (id) => openClientDialog(base, id, {signal, save, model, canEdit, onChange: list});
 
   async function list() {
-    const [items] = await Promise.all([api(`${base}/clients?${new URLSearchParams({search: search.value.trim()})}`, {signal}),
-      refreshHuman()]);
+    const query = new URLSearchParams({search: search.value.trim(), limit: size.value});
+    if (procedure.value) query.set('procedure_id', procedure.value);
+    if (onlyPackage.checked) query.set('with_package', 'true');
+    const [items] = await Promise.all([api(`${base}/clients?${query}`, {signal}), refreshHuman()]);
     if (signal?.aborted) return;
-    results.replaceChildren(table(['Cliente', 'Celular', 'Atendimentos', 'Último', 'Próximo', ''], items.map((item) => {
-      const view = button('Abrir', true);
-      view.addEventListener('click', () => void open(item.id));
-      return [
-        humanOf(item) ? element('span', {class: 'clinic-human'}, element('strong', {}, item.full_name), humanTag(humanOf(item).mode_reason))
-          : element('strong', {}, item.full_name), formatPhone(item.phone) || '—',
-        item.no_shows ? element('span', {}, `${item.visits} `, badge(`${item.no_shows} falta(s)`, 'warn')) : String(item.visits),
-        item.last_visit ? dateLabel(item.last_visit) : '—', item.next_visit ? `${dateLabel(item.next_visit)} ${hour(item.next_visit)}` : '—', view,
-      ];
-    }), search.value ? 'Nenhum cliente encontrado.' : 'Nenhum cliente cadastrado ainda.'));
+    const filtered = Boolean(search.value.trim() || procedure.value || onlyPackage.checked);
+    const total = items[0]?.total ?? 0;
+    results.replaceChildren(
+      table(['Cliente', 'Celular', 'Pacote', 'Atendimentos', 'Último', 'Próximo', ''], items.map((item) => {
+        const view = button('Abrir', true);
+        view.addEventListener('click', () => void open(item.id));
+        return [
+          humanOf(item) ? element('span', {class: 'clinic-human'}, element('strong', {}, item.full_name), humanTag(humanOf(item).mode_reason))
+            : element('strong', {}, item.full_name), formatPhone(item.phone) || '—',
+          item.packages ? badge(`${item.package_sessions} ${item.package_sessions === 1 ? 'sessão livre' : 'sessões livres'}`, 'info') : '—',
+          item.no_shows ? element('span', {}, `${item.visits} `, badge(`${item.no_shows} falta(s)`, 'warn')) : String(item.visits),
+          item.last_visit ? dateLabel(item.last_visit) : '—', item.next_visit ? `${dateLabel(item.next_visit)} ${hour(item.next_visit)}` : '—', view,
+        ];
+      }), filtered ? 'Nenhum cliente encontrado.' : 'Nenhum cliente cadastrado ainda.'),
+      items.length ? element('p', {class: 'muted'}, `Mostrando ${items.length} de ${total} ${total === 1 ? 'cliente' : 'clientes'}.`) : null);
   }
 
+  const relist = () => void list();
   search.addEventListener('input', () => {
     clearTimeout(timer);
-    timer = setTimeout(() => void list(), 300);
+    timer = setTimeout(relist, 300);
   });
+  for (const control of [procedure, onlyPackage, size]) control.addEventListener('change', relist);
   await list();
   return element('div', {class: 'stack'},
-    panel('Clientes', field('Buscar', search), results,
+    panel('Clientes',
+      element('div', {class: 'clinic-client-filters'}, field('Buscar', search), field('Procedimento', procedure),
+        field('Mostrar', size), element('label', {class: 'check'}, onlyPackage, 'Só com pacote ativo')),
+      results,
       element('details', {class: 'clinic-disclosure'}, element('summary', {}, 'Cadastrar cliente'),
         actionForm(clientFields(null), 'Cadastrar cliente', async (data, form) => {
           const created = await save('/clients', {method: 'POST', body: clientBody(data)}, 'Cliente cadastrado.', 'Já existe um cliente com este CPF.', {stay: true});
           form.reset();
           await list();
           if (created) await open(created.id);
-        }))),
-    detail);
+        }))));
 }

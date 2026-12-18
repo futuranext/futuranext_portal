@@ -542,7 +542,18 @@ def close_sale(tenant_id: UUID, sale_id: UUID, database: Data, identity: Current
         on_close(repo, current)
         _row(repo, """UPDATE clinic_manager.sales SET status = 'closed', closed_at = now(), closed_by = :actor
                       WHERE tenant_id = :tenant AND id = :id RETURNING id""", id=sale_id, actor=repo.actor)
+        _finish_appointment(repo, current["appointment_id"])
         return sale_detail(repo, sale_id)
+
+
+def _finish_appointment(repo: ClinicRepository, appointment_id: UUID | None) -> None:
+    """Fechar a comanda conclui o atendimento ainda aberto (como no Avec), se o horário já começou."""
+    if not appointment_id:
+        return
+    appointment = repo.appointment(appointment_id, lock=True)
+    if (appointment and appointment["status"] in ("scheduled", "confirmed", "checked_in")
+            and appointment["starts_at"] <= datetime.now(UTC)):
+        repo.update_appointment(appointment_id, {"status": "completed"})
 
 
 @router.post("/sales/{sale_id}/cancel")

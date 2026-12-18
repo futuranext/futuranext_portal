@@ -4,7 +4,7 @@ import {api, ApiError, resource} from '../../client.js';
 import {button, element, focusHeading, notice, statusMessage, UserMessage} from '../../ui.js';
 import {agendaView} from './agenda.js';
 import {proceduresView, settingsView, structureView, teamView} from './catalog.js';
-import {clientsView} from './clients.js';
+import {clientsView, openClientDialog} from './clients.js';
 import {budgetsView, templatesPanel} from './records.js';
 import {communicationsPanel, financeView, salesView, stockView} from './finance.js';
 import {attendanceView, whatsappView} from './whatsapp.js';
@@ -102,6 +102,9 @@ export async function renderClinicManager(target, {tenant, signal, canEdit}) {
     if (!stay) await load(view.day);
     return result;
   }
+
+  // Ficha completa do cliente (pacotes, saldo, histórico…) em janela, sem sair da agenda.
+  view.openClient = (clientId) => void openClientDialog(base, clientId, {signal, save, model, canEdit});
 
   view.openSale = (appointmentId) => {
     view.saleForAppointment = appointmentId;

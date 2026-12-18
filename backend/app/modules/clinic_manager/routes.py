@@ -188,9 +188,12 @@ def _keep_future_bookings(repo: ClinicRepository, current: Record, values: Recor
 
 @router.get("/clients")
 def list_clients(tenant_id: UUID, database: Data, identity: CurrentUser,
-                 search: Annotated[str, Query(max_length=80)] = "") -> list[dict]:
+                 search: Annotated[str, Query(max_length=80)] = "",
+                 procedure_id: UUID | None = None, with_package: bool = False,
+                 limit: Annotated[int, Query(ge=0, le=5000)] = 200) -> list[dict]:
+    """`limit=0` devolve todos (opção "Todos" da lista de clientes)."""
     with clinic(database, identity, tenant_id) as repo:
-        return repo.clients(search)
+        return repo.clients(search, limit or None, procedure_id, with_package)
 
 
 @router.post("/clients", status_code=201)
