@@ -79,7 +79,8 @@ export function table(headers, rows, empty = 'Nada cadastrado ainda.') {
   if (!rows.length) return element('p', {class: 'muted'}, empty);
   return element('div', {class: 'clinic-table-wrap'}, element('table', {class: 'clinic-table'},
     element('thead', {}, element('tr', {}, headers.map((name) => element('th', {scope: 'col'}, name)))),
-    element('tbody', {}, rows.map((cells) => element('tr', {}, cells.map((cell) => element('td', {}, cell))))),
+    // data-label: no celular cada linha vira um cartão com o nome da coluna ao lado do valor.
+    element('tbody', {}, rows.map((cells) => element('tr', {}, cells.map((cell, index) => element('td', {'data-label': headers[index] ?? ''}, cell))))),
   ));
 }
 

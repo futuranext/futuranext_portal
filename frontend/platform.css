@@ -383,6 +383,26 @@ body.wide-tool .workspace-wrap { width: min(100% - 2rem, 112rem); }
 .clinic-pick input { width: 100%; }
 .clinic-pager { align-items: center; justify-content: flex-end; }
 .clinic-dialog .clinic-dialog-panel { margin: 0; padding: 0; border: 0; box-shadow: none; background: transparent; }
+/* Clinic Manager no celular: janela em tela cheia, abas em grade e tabelas em cartões. */
+@media (max-width: 640px) {
+  .clinic-dialog { width: 100vw; max-width: 100vw; height: 100dvh; max-height: 100dvh; margin: 0; border-radius: 0; }
+  .clinic-dialog-card { padding: 0 .85rem 1.2rem; }
+  .clinic-dialog-head { padding-top: max(.7rem, env(safe-area-inset-top)); }
+  .clinic-dialog .clinic-tabs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .35rem; overflow: visible; padding-bottom: 0; }
+  .clinic-dialog .clinic-tabs .button { width: 100%; min-height: 2.3rem; padding: .3rem .35rem; font-size: .78rem; white-space: normal; line-height: 1.15; }
+  .clinic-dialog input, .clinic-dialog select, .clinic-dialog textarea { max-width: 100%; }
+  .clinic-dialog .form-actions > .button { flex: 1 1 auto; }
+  .clinic-table-wrap { overflow-x: visible; }
+  .clinic-table, .clinic-table tbody, .clinic-table tr, .clinic-table td { display: block; width: 100%; }
+  .clinic-table thead { display: none; }
+  .clinic-table tr { margin-bottom: .6rem; padding: .35rem .7rem; border: 1px solid var(--border); border-radius: 10px; background: #fff; }
+  .clinic-table td { display: grid; grid-template-columns: minmax(6.5rem, 38%) 1fr; gap: .5rem; padding: .35rem 0; border-bottom: 1px dashed var(--border); overflow-wrap: anywhere; }
+  .clinic-table td:last-child { border-bottom: 0; }
+  .clinic-table td::before { content: attr(data-label); color: var(--muted); font-size: .74rem; font-weight: 700; text-transform: uppercase; letter-spacing: .02em; }
+  .clinic-table td[data-label=""] { grid-template-columns: 1fr; }
+  .clinic-table td[data-label=""]::before { display: none; }
+  .clinic-table td:empty { display: none; }
+}
 @media (max-width: 720px) {
   .clinic-nav { position: static; }
   .clinic-month { gap: .2rem; }
