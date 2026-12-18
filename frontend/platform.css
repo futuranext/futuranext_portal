@@ -379,6 +379,9 @@ body.wide-tool .workspace-wrap { width: min(100% - 2rem, 112rem); }
 .clinic-dialog-head h2 { margin: 0; font-size: clamp(1.1rem, 1.6vw, 1.35rem); overflow-wrap: anywhere; }
 .clinic-client-filters { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); gap: .6rem 1rem; align-items: end; }
 .clinic-client-filters .check { padding-bottom: .6rem; }
+.clinic-pick { flex: 1 1 20rem; min-width: min(100%, 16rem); }
+.clinic-pick input { width: 100%; }
+.clinic-pager { align-items: center; justify-content: flex-end; }
 .clinic-dialog .clinic-dialog-panel { margin: 0; padding: 0; border: 0; box-shadow: none; background: transparent; }
 @media (max-width: 720px) {
   .clinic-nav { position: static; }

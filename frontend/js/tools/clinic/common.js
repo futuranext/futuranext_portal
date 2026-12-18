@@ -147,3 +147,25 @@ export function clinicDialog(label, onClose) {
   close.focus();
   return {dialog, title, body};
 }
+
+// Busca sem acento e sem maiúsculas, para filtrar listas na tela.
+export const plain = (text) => String(text ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+// Todas as palavras digitadas aparecem no texto, em qualquer ordem ("depilacao laser" acha "Depilação a laser").
+export const matches = (text, term) => plain(term).split(/\s+/).filter(Boolean).every((word) => plain(text).includes(word));
+// Busca local para o combobox do portal (sem mudar o componente compartilhado): filtra [valor, rótulo] por palavras.
+export const localSearch = (list) => async (term) => list().filter(([value, label]) => value && matches(label, term));
+export const PAGE_SIZES = [['10', '10'], ['25', '25'], ['50', '50'], ['0', 'Todos']];
+
+// Paginação de lista na tela: devolve a fatia da página e a barra "Anterior · Página 2 de 5 · Próxima".
+export function paginate(items, {page, size, noun, go}) {
+  const per = Number(size) || items.length || 1;
+  const pages = Math.max(1, Math.ceil(items.length / per));
+  const current = Math.min(Math.max(page, 0), pages - 1);
+  const previous = element('button', {type: 'button', class: 'button secondary', disabled: current === 0}, 'Anterior');
+  const next = element('button', {type: 'button', class: 'button secondary', disabled: current >= pages - 1}, 'Próxima');
+  previous.addEventListener('click', () => go(current - 1));
+  next.addEventListener('click', () => go(current + 1));
+  const bar = element('div', {class: 'form-actions clinic-pager'}, previous,
+    element('span', {class: 'muted'}, `Página ${current + 1} de ${pages} · ${items.length} ${noun}`), next);
+  return {slice: items.slice(current * per, current * per + per), bar, page: current};
+}

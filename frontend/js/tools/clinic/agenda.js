@@ -7,7 +7,7 @@ import {
 } from '../../ui.js';
 import {clientBody, clientFields} from './clients.js';
 import {
-  activeOnly, agendaRange, badge, byId, formatPhone, hour, local, longDay, mondayOf, money, monthStart, nextActions, options,
+  activeOnly, agendaRange, badge, byId, formatPhone, hour, local, localSearch, longDay, mondayOf, money, monthStart, nextActions, options,
   requestId, shiftDate, shiftMonth, statusLabel, today, weekdayOf,
 } from './common.js';
 
@@ -294,6 +294,8 @@ function bookingPanel(base, model, view, signal, save) {
       .filter((item) => item.active).map((item) => [item.id, `${item.full_name}${item.phone ? ` · ${formatPhone(item.phone)}` : ''}`]),
   });
   const procedure = select([['', 'Selecione'], ...options(procedures, (item) => `${item.name} · ${item.duration_minutes} min · ${money(item.price_cents)}`)], {name: 'procedure_id', required: true});
+  const procedureChoices = options(procedures, (item) => `${item.name} · ${item.duration_minutes} min · ${money(item.price_cents)}`);
+  const procedureBox = combobox(procedure, {placeholder: 'Digite o nome do procedimento', minLength: 1, source: localSearch(() => procedureChoices)});
   const professional = select([['', 'Qualquer profissional']], {name: 'professional_id'});
   const day = element('input', {type: 'date', name: 'day', value: view.day, required: true});
   const slots = element('div', {class: 'clinic-slots', role: 'group', 'aria-label': 'Horários livres'});
@@ -369,7 +371,7 @@ function bookingPanel(base, model, view, signal, save) {
     element('summary', {}, 'Novo agendamento'),
     procedures.length ? element('div', {class: 'stack compact'},
       field('Cliente', clientBox), quick,
-      field('Procedimento', procedure), packageField, field('Profissional', professional), field('Dia', day), notes,
+      field('Procedimento', procedureBox), packageField, field('Profissional', professional), field('Dia', day), notes,
       element('div', {class: 'form-actions'}, search), slots,
       element('details', {class: 'clinic-disclosure'}, element('summary', {}, 'Encaixe (fora do expediente ou no mesmo horário)'),
         element('div', {class: 'form-actions'}, fitWhen, fitButton), fitHint),

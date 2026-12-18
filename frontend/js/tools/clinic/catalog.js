@@ -1,7 +1,7 @@
 // Cadastros do Clinic Manager: procedimentos, equipe e expediente, estrutura e configurações.
 import {actionForm, checkField, element, field, inputField, panel, select, UserMessage} from '../../ui.js';
 import {
-  activeOnly, badge, byId, centsInput, dateLabel, disclosure, editorSlot, formatPhone, money, options, percent,
+  activeOnly, badge, byId, centsInput, dateLabel, disclosure, editorSlot, formatPhone, matches, money, options, PAGE_SIZES, paginate, percent,
   table, toCents, weekdays,
 } from './common.js';
 
@@ -55,19 +55,36 @@ function procedureForm(model, item, save) {
 export function proceduresView(model, canEdit, save) {
   const team = byId(model.professionals);
   const {slot, editButton} = editorSlot();
-  const rows = model.procedures.map((item) => [
+  const search = element('input', {type: 'search', placeholder: 'Nome ou categoria', 'aria-label': 'Buscar procedimento', maxlength: 80});
+  const size = select(PAGE_SIZES, {'aria-label': 'Quantos procedimentos mostrar'}, '10');
+  const results = element('div', {class: 'stack'});
+  let page = 0;
+  const row = (item) => [
     element('strong', {}, item.name), item.category || '—', `${item.duration_minutes} min`, money(item.price_cents),
     item.recommended_sessions > 1 ? `${item.recommended_sessions} sessões, a cada ${item.session_interval_days} dias` : 'Sessão única',
     model.links.filter((link) => link.procedure_id === item.id).map((link) => team.get(link.professional_id)?.name).filter(Boolean).join(', ') || badge('Sem profissional', 'warn'),
     state(item),
     canEdit ? editButton(`Editar ${item.name}`, () => procedureForm(model, item, save)) : '',
-  ]);
+  ];
+  const draw = () => {
+    const term = search.value.trim();
+    const found = model.procedures.filter((item) => matches(`${item.name} ${item.category ?? ''}`, term));
+    const view = paginate(found, {page, size: size.value, noun: found.length === 1 ? 'procedimento' : 'procedimentos', go: (to) => { page = to; draw(); }});
+    page = view.page;
+    results.replaceChildren(
+      table(['Procedimento', 'Categoria', 'Duração', 'Preço', 'Protocolo', 'Profissionais', 'Situação', ''], view.slice.map(row),
+        term ? 'Nenhum procedimento encontrado.' : 'Nenhum procedimento cadastrado. Cadastre os procedimentos para começar a agendar.'),
+      found.length ? view.bar : '');
+  };
+  search.addEventListener('input', () => { page = 0; draw(); });
+  size.addEventListener('change', () => { page = 0; draw(); });
+  draw();
   return panel('Procedimentos',
     element('p', {class: 'muted'}, 'O que a clínica oferece, com duração, preço, protocolo de sessões e quem realiza.'),
     canEdit ? disclosure('Cadastrar procedimento', procedureForm(model, null, save)) : null,
     slot,
-    table(['Procedimento', 'Categoria', 'Duração', 'Preço', 'Protocolo', 'Profissionais', 'Situação', ''], rows,
-      'Nenhum procedimento cadastrado. Cadastre os procedimentos para começar a agendar.'));
+    element('div', {class: 'clinic-client-filters'}, field('Buscar', search), field('Mostrar', size)),
+    results);
 }
 
 // --- Equipe e expediente ------------------------------------------------------------------------

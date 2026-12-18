@@ -1,10 +1,10 @@
 // Fase 3 do Clinic Manager: comandas e caixa, estoque com lotes, despesas, taxas e relatórios.
 import {api, ApiError, resource} from '../../client.js';
 import {
-  actionForm, button, checkField, definitionList, element, field, inputField, panel, runAction, select, statusMessage, UserMessage,
+  actionForm, button, checkField, combobox, definitionList, element, field, inputField, panel, runAction, select, statusMessage, UserMessage,
 } from '../../ui.js';
 import {invoicePanel} from './growth.js';
-import {activeOnly, badge, centsInput, clinicDialog, dateLabel, formatPhone, hour, money, options, percent, shiftDate, table, toCents, today} from './common.js';
+import {activeOnly, badge, centsInput, clinicDialog, dateLabel, formatPhone, hour, localSearch, money, options, percent, shiftDate, table, toCents, today} from './common.js';
 
 export const methodLabel = {dinheiro: 'Dinheiro', pix: 'Pix', debito: 'Cartão de débito', credito: 'Cartão de crédito',
   credito_parcelado: 'Crédito parcelado', outro: 'Outro', saldo_cliente: 'Saldo do cliente', vale_presente: 'Vale-presente'};
@@ -70,6 +70,10 @@ async function saleEditor(base, sale, model, products, signal, refresh) {
     const giftFields = element('span', {class: 'clinic-inline'}, giftAmount, giftRecipient, giftExpires);
     let subscriptions = null;
     const target = select([], {'aria-label': 'Item'});
+    // Busca digitável do procedimento, produto, pacote ou mensalidade (sem rolar a lista inteira).
+    let itemList = [];
+    const targetBox = combobox(target, {placeholder: 'Digite para buscar o item', minLength: 1, source: localSearch(() => itemList)});
+    targetBox.classList.add('clinic-pick');
     const professional = select([['', 'Sem profissional'], ...options(activeOnly(model.professionals))], {'aria-label': 'Profissional'});
     const quantity = element('input', {type: 'number', min: 1, max: 1000, value: 1, 'aria-label': 'Quantidade', class: 'clinic-qty'});
     // Pré-venda: das sessões compradas, quantas ficam pagas para depois (viram crédito de sessões ao fechar).
@@ -105,9 +109,11 @@ async function saleEditor(base, sale, model, products, signal, refresh) {
         : kind.value === 'procedure' ? options(activeOnly(model.procedures), (item) => `${item.name} · ${money(item.price_cents)}`)
         : kind.value === 'product' ? options(products.filter((item) => item.active && item.usage !== 'use'), (item) => `${item.name} · ${money(item.sale_price_cents)} · estoque ${item.stock}`)
           : packages.filter((item) => item.status === 'active').map((item) => [item.id, `${item.procedure} · ${item.sessions_total} sessões · ${money(item.price_cents)}`]);
+      itemList = list;
       target.replaceChildren(...[['', list.length ? 'Selecione' : 'Nada disponível'], ...list].map(([value, label]) => element('option', {value}, label)));
+      target.value = '';
       quantity.hidden = !['procedure', 'product'].includes(kind.value);
-      target.hidden = kind.value === 'gift_card';
+      targetBox.hidden = kind.value === 'gift_card';
       giftFields.hidden = kind.value !== 'gift_card';
       professional.hidden = kind.value === 'gift_card' || kind.value === 'subscription';
       void paidFor();
@@ -146,7 +152,7 @@ async function saleEditor(base, sale, model, products, signal, refresh) {
         session_package_id: usingPaid ? paidSessions.id : null}, null,
       {409: 'Item indisponível: produto fora de venda, pacote já cobrado, de outro cliente ou sem sessões livres.'});
     }));
-    content.push(element('div', {class: 'form-actions'}, kind, target, giftFields, quantity, laterLabel, usePaidLabel, professional, add));
+    content.push(element('div', {class: 'form-actions'}, kind, targetBox, giftFields, quantity, laterLabel, usePaidLabel, professional, add));
 
     const discount = element('input', {inputmode: 'decimal', value: centsInput(sale.discount_cents), 'aria-label': 'Desconto em reais', class: 'clinic-qty'});
     const applyDiscount = button('Aplicar desconto', true);

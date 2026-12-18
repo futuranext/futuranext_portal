@@ -1,7 +1,7 @@
 // Clientes do Clinic Manager: busca, cadastro, consentimento de contato e histórico.
 import {api, resource} from '../../client.js';
 import {actionForm, button, checkField, definitionList, element, field, inputField, panel, select, UserMessage} from '../../ui.js';
-import {activeOnly, badge, clinicDialog, dateLabel, formatPhone, hour, humanConversations, humanTag, money, statusLabel, table, toCents} from './common.js';
+import {activeOnly, badge, clinicDialog, dateLabel, PAGE_SIZES, formatPhone, hour, humanConversations, humanTag, money, statusLabel, table, toCents} from './common.js';
 import {budgetsPanel, clinicalPanel, packagesPanel} from './records.js';
 import {clientClubPanel} from './growth.js';
 
@@ -143,8 +143,6 @@ export async function openClientDialog(base, id, {signal, save, model, canEdit, 
     body.replaceChildren(element('p', {class: 'status-message error'}, error instanceof UserMessage ? error.message : 'Não foi possível abrir a ficha do cliente.'));
   }
 }
-
-const PAGE_SIZES = [['10', '10'], ['25', '25'], ['50', '50'], ['0', 'Todos']];
 
 export async function clientsView(base, signal, save, model, canEdit) {
   const results = element('div', {class: 'stack'});

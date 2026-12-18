@@ -24,6 +24,7 @@ O Clinic Manager é a ferramenta da clínica no portal da FuturaNext. As abas fi
 - Pacote com sessão agendada não pode ser cancelado: cancele a sessão antes.
 
 ## Comandas e caixa
+- Para incluir item na comanda, escolha o tipo e digite parte do nome no campo de busca (ex.: "laser axila"); as palavras podem vir em qualquer ordem e sem acento.
 - A comanda do atendimento já vem com o procedimento. Inclua produtos, procedimentos extras ou o pacote do cliente, aplique desconto e registre os pagamentos (dinheiro, Pix, débito, crédito à vista ou parcelado).
 - "Fechar comanda" só funciona quando os pagamentos somam o total; produtos vendidos saem do estoque ao fechar. Comanda fechada não muda.
 - Não existe abertura nem fechamento de caixa: as comandas podem ser fechadas a qualquer momento. "Caixa do dia" é só o resumo do dia, com recebido, taxas e líquido por forma de pagamento.
@@ -52,7 +53,7 @@ O Clinic Manager é a ferramenta da clínica no portal da FuturaNext. As abas fi
 - Se a empresa também usa o Barber Manager, o atendente da clínica não é ligado: cada empresa tem um WhatsApp e um atendente. Fale com o suporte.
 
 ## Cadastros e configurações (administrador)
-- Procedimentos: duração, preço, sala obrigatória, equipamento, sessões recomendadas, intervalo, exigência de anamnese, preparo e cuidados, e se aparece no agendamento pelo WhatsApp.
+- Procedimentos: duração, preço, sala obrigatória, equipamento, sessões recomendadas, intervalo, exigência de anamnese, preparo e cuidados, e se aparece no agendamento pelo WhatsApp. A lista tem busca por nome ou categoria e mostra 10 por página (25, 50 ou todos), com Anterior/Próxima. No novo agendamento, digite parte do nome do procedimento para achá-lo.
 - Equipe e expediente: profissionais (especialidade, registro no conselho, comissão, usuário do portal) e horários por dia da semana.
 - Salas e equipamentos: unidades, salas e equipamentos com próxima manutenção.
 - Configurações: antecedência mínima, horizonte da agenda, prazo de cancelamento, intervalo entre horários, modelos de anamnese e e-mails enviados.
