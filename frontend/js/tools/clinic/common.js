@@ -127,3 +127,23 @@ export function editorSlot() {
   };
   return {slot, editButton};
 }
+
+// Janela (pop-up) do Clinic Manager na frente da tela: ficha do cliente e comanda aberta pela agenda.
+// Fica dentro de .clinic-manager para funcionar também em tela cheia; some ao fechar.
+export function clinicDialog(label, onClose) {
+  const host = document.querySelector('.clinic-manager') ?? document.body;
+  host.querySelector('.clinic-dialog')?.remove();
+  const id = `clinic-dialog-${Math.random().toString(36).slice(2)}`;
+  const title = element('h2', {id}, label);
+  const close = element('button', {type: 'button', class: 'button secondary'}, 'Fechar');
+  const body = element('div', {class: 'stack'}, element('p', {class: 'muted'}, 'Carregando…'));
+  const dialog = element('dialog', {class: 'clinic-dialog', 'aria-labelledby': id},
+    element('div', {class: 'clinic-dialog-card stack'}, element('div', {class: 'clinic-dialog-head'}, title, close), body));
+  close.addEventListener('click', () => dialog.close());
+  dialog.addEventListener('click', (event) => { if (event.target === dialog) dialog.close(); });
+  dialog.addEventListener('close', () => { dialog.remove(); onClose?.(); });
+  host.append(dialog);
+  dialog.showModal();
+  close.focus();
+  return {dialog, title, body};
+}

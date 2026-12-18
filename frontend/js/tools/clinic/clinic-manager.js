@@ -6,7 +6,7 @@ import {agendaView} from './agenda.js';
 import {proceduresView, settingsView, structureView, teamView} from './catalog.js';
 import {clientsView, openClientDialog} from './clients.js';
 import {budgetsView, templatesPanel} from './records.js';
-import {communicationsPanel, financeView, salesView, stockView} from './finance.js';
+import {communicationsPanel, financeView, openSaleDialog, salesView, stockView} from './finance.js';
 import {attendanceView, whatsappView} from './whatsapp.js';
 import {importView} from './import.js';
 import {campaignsView, clubView, duplicatesView, fiscalView, giftCardsView, loyaltyView, relationshipView} from './growth.js';
@@ -106,12 +106,8 @@ export async function renderClinicManager(target, {tenant, signal, canEdit}) {
   // Ficha completa do cliente (pacotes, saldo, histórico…) em janela, sem sair da agenda.
   view.openClient = (clientId) => void openClientDialog(base, clientId, {signal, save, model, canEdit});
 
-  view.openSale = (appointmentId) => {
-    view.saleForAppointment = appointmentId;
-    selected = 'sales';
-    feedback.textContent = '';
-    void draw().then(() => focusHeading(content));
-  };
+  // Comanda do atendimento em janela, sem sair da agenda; ao fechar, a agenda recarrega (situação atualizada).
+  view.openSale = (appointmentId) => void openSaleDialog(base, appointmentId, {model, signal, onClose: () => void load(view.day)});
 
   async function draw() {
     drawNavigation();

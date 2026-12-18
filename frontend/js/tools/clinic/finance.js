@@ -4,7 +4,7 @@ import {
   actionForm, button, checkField, definitionList, element, field, inputField, panel, runAction, select, statusMessage, UserMessage,
 } from '../../ui.js';
 import {invoicePanel} from './growth.js';
-import {activeOnly, badge, centsInput, dateLabel, formatPhone, hour, money, options, percent, shiftDate, table, toCents, today} from './common.js';
+import {activeOnly, badge, centsInput, clinicDialog, dateLabel, formatPhone, hour, money, options, percent, shiftDate, table, toCents, today} from './common.js';
 
 export const methodLabel = {dinheiro: 'Dinheiro', pix: 'Pix', debito: 'Cartão de débito', credito: 'Cartão de crédito',
   credito_parcelado: 'Crédito parcelado', outro: 'Outro', saldo_cliente: 'Saldo do cliente', vale_presente: 'Vale-presente'};
@@ -215,22 +215,38 @@ function tile(label, value) {
   return element('div', {class: 'clinic-tile'}, element('span', {class: 'muted'}, label), element('strong', {}, value));
 }
 
+// Comanda do atendimento em janela, aberta pela agenda; ao fechar a janela a agenda é recarregada.
+export async function openSaleDialog(base, appointmentId, {model, signal, onClose}) {
+  const {dialog, title, body} = clinicDialog('Comanda', onClose);
+  const show = (node) => {
+    const heading = node.querySelector(':scope > h2');
+    if (heading) { title.textContent = heading.textContent; heading.remove(); }
+    node.classList.add('clinic-dialog-panel');
+    body.replaceChildren(node);
+  };
+  try {
+    const [products, sale] = await Promise.all([api(`${base}/products`, {signal}),
+      attempt(() => api(`${base}/sales`, {method: 'POST', signal, body: {appointment_id: appointmentId}}),
+        {409: 'Este atendimento foi cancelado ou marcado como falta.'})]);
+    const refresh = async (id) => {
+      const current = await api(`${base}/sales/${resource(id)}`, {signal});
+      if (signal?.aborted || !dialog.open) return;
+      show(await saleEditor(base, current, model, products, signal, refresh));
+    };
+    if (dialog.open) show(await saleEditor(base, sale, model, products, signal, refresh));
+  } catch (error) {
+    body.replaceChildren(element('p', {class: 'notice error', role: 'alert'},
+      error instanceof UserMessage ? error.message : 'Não foi possível abrir a comanda.'));
+  }
+}
+
 export async function salesView(base, model, view, signal) {
   const holder = element('div', {class: 'stack'});
   const products = await api(`${base}/products`, {signal});
   const refresh = async (focusId = null) => {
     const [open, cash] = await Promise.all([api(`${base}/sales?status=open`, {signal}), api(`${base}/cash`, {signal})]);
     if (signal?.aborted) return;
-    let current = focusId ? await api(`${base}/sales/${resource(focusId)}`, {signal}) : null;
-    let problem = null;
-    if (view.saleForAppointment) {
-      current = await attempt(() => api(`${base}/sales`, {method: 'POST', signal, body: {appointment_id: view.saleForAppointment}}),
-        {409: 'Este atendimento foi cancelado ou marcado como falta.'}).catch((error) => {
-        problem = element('p', {class: 'notice error', role: 'alert'}, error instanceof UserMessage ? error.message : 'Não foi possível abrir a comanda.');
-        return null;
-      });
-      view.saleForAppointment = null;
-    }
+    const current = focusId ? await api(`${base}/sales/${resource(focusId)}`, {signal}) : null;
     const list = table(['Aberta em', 'Cliente', 'Total', 'Em aberto', ''], open.map((sale) => {
       const show = button('Abrir', true);
       show.addEventListener('click', () => void refresh(sale.id));
@@ -251,11 +267,10 @@ export async function salesView(base, model, view, signal) {
       return null;
     }));
     holder.replaceChildren(...[
-      problem,
       cashPanel(cash),
       current ? await saleEditor(base, current, model, products, signal, refresh) : null,
       panel('Comandas abertas',
-        element('p', {class: 'muted'}, 'A comanda de um atendimento é aberta pelo botão "Comanda" na agenda. Para venda de produto ou pacote sem atendimento, abra uma comanda avulsa.'),
+        element('p', {class: 'muted'}, 'A comanda de um atendimento é aberta pelo botão "Abrir comanda" no atendimento da agenda. Para venda de produto ou pacote sem atendimento, abra uma comanda avulsa.'),
         list,
         element('details', {class: 'clinic-disclosure'}, element('summary', {}, 'Nova comanda avulsa'),
           element('div', {class: 'form-actions'}, search, pick, create), status)),

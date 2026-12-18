@@ -1,7 +1,7 @@
 // Clientes do Clinic Manager: busca, cadastro, consentimento de contato e histórico.
 import {api, resource} from '../../client.js';
 import {actionForm, button, checkField, definitionList, element, field, inputField, panel, select, UserMessage} from '../../ui.js';
-import {activeOnly, badge, dateLabel, formatPhone, hour, humanConversations, humanTag, money, statusLabel, table, toCents} from './common.js';
+import {activeOnly, badge, clinicDialog, dateLabel, formatPhone, hour, humanConversations, humanTag, money, statusLabel, table, toCents} from './common.js';
 import {budgetsPanel, clinicalPanel, packagesPanel} from './records.js';
 import {clientClubPanel} from './growth.js';
 
@@ -88,18 +88,7 @@ async function creditsPanel(base, item, canEdit, signal, again) {
 
 // Ficha do cliente numa janela (pop-up) na frente da tela: aberta pela lista de clientes e pela agenda.
 export async function openClientDialog(base, id, {signal, save, model, canEdit, onChange, start = 'history'}) {
-  const host = document.querySelector('.clinic-manager') ?? document.body;
-  host.querySelector('.clinic-client-dialog')?.remove();
-  const title = element('h2', {id: 'clinic-client-title'}, 'Cliente');
-  const close = element('button', {type: 'button', class: 'button secondary'}, 'Fechar');
-  const body = element('div', {class: 'stack'}, element('p', {class: 'muted'}, 'Carregando…'));
-  const dialog = element('dialog', {class: 'clinic-client-dialog', 'aria-labelledby': 'clinic-client-title'},
-    element('div', {class: 'clinic-client-card stack'}, element('div', {class: 'clinic-client-head'}, title, close), body));
-  close.addEventListener('click', () => dialog.close());
-  dialog.addEventListener('click', (event) => { if (event.target === dialog) dialog.close(); });
-  dialog.addEventListener('close', () => dialog.remove());
-  host.append(dialog);
-  dialog.showModal();
+  const {dialog, title, body} = clinicDialog('Cliente');
 
   const human = new Map((await humanConversations(base, signal).catch(() => []))
     .flatMap((row) => [[row.client_id, row], [row.phone, row]]).filter(([key]) => key));
@@ -141,10 +130,10 @@ export async function openClientDialog(base, id, {signal, save, model, canEdit, 
       nav.append(control);
     }
     const talk = human.get(item.id) ?? human.get(item.phone);
-    body.replaceChildren(
+    body.replaceChildren(...[
       talk ? element('p', {class: 'clinic-human'}, humanTag(talk.mode_reason),
         element('span', {}, ' Conversa do WhatsApp com a equipe (aba WhatsApp › Conversas).')) : null,
-      nav, section);
+      nav, section].filter(Boolean));
     await show(key);
   }
 
@@ -153,7 +142,6 @@ export async function openClientDialog(base, id, {signal, save, model, canEdit, 
   } catch (error) {
     body.replaceChildren(element('p', {class: 'status-message error'}, error instanceof UserMessage ? error.message : 'Não foi possível abrir a ficha do cliente.'));
   }
-  close.focus();
 }
 
 const PAGE_SIZES = [['10', '10'], ['25', '25'], ['50', '50'], ['0', 'Todos']];
