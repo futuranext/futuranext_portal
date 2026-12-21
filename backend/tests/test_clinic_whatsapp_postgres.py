@@ -332,3 +332,66 @@ def test_segmented_campaign_goes_only_to_authorized_clients(wa: Clinic) -> None:
     assert bot.notify(wa.tenant)["campanha"] == 0  # uma vez só
     [campaign] = wa.client.get(f"{base}/campaigns", headers=wa.who(wa.carol)).json()
     assert (campaign["status"], campaign["sent"], campaign["pending"]) == ("done", 1, 0)
+
+
+def test_team_sends_appointment_confirmation(wa: Clinic) -> None:
+    provision(wa)
+    team = setup_team(wa)
+    person = wa.post("/clients", {"full_name": "Joana Sem Autorização", "phone": "(11) 97777-6666"}, wa.dani)
+    start = datetime.now(UTC).replace(second=0, microsecond=0) + timedelta(days=2)
+    appointment = uuid4()
+    with wa.platform.owner.begin() as connection:
+        connection.execute(text("""INSERT INTO clinic_manager.appointments (id, tenant_id, kind, status, professional_id,
+                procedure_id, client_id, starts_at, ends_at, price_cents, label, source, request_id, request_digest)
+            VALUES (:id, :tenant, 'appointment', 'scheduled', :pro, :proc, :client, :start, :end, 100, 'Limpeza',
+                    'manual', :request, repeat('a', 64))"""), {"id": appointment, "tenant": wa.tenant,
+            "pro": team["professional"]["id"], "proc": team["procedure"]["id"], "client": person["id"],
+            "start": start, "end": start + timedelta(hours=1), "request": uuid4()})
+    path = f"{wa.path()}/whatsapp/appointments/{appointment}/confirmation"
+
+    draft = wa.client.get(path, headers=wa.who(wa.dani)).json()
+    assert draft["connected"] and draft["phone"] == "5511977776666" and not draft["whatsapp_opt_in"]
+    assert "Joana" in draft["text"] and "Limpeza" in draft["text"] and "✅" in draft["text"]
+    assert start.astimezone(CLINIC_TZ).strftime("%H:%M") in draft["text"] and draft["sent_at"] is None
+
+    sent: list[dict] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        sent.append(json.loads(request.content))
+        return httpx.Response(200, json={"ok": True})
+
+    state = wa.client.app.state
+    original = state.settings, state.http
+    state.settings = state.settings.model_copy(update={"whatsapp_service_url": "http://whatsapp"})
+    state.http = httpx.Client(transport=httpx.MockTransport(handler))
+    try:
+        body = {"text": "Olá, Joana! 😊 Confirma amanhã?", "request_id": str(uuid4())}
+        answer = wa.client.post(path, headers=wa.who(wa.dani), json=body)
+        assert answer.status_code == 200, answer.text
+        assert answer.json()["sent_at"] is not None
+        assert sent[-1]["message"] == body["text"]
+        # Mesmo pedido repetido não duplica o registro na conversa.
+        assert wa.client.post(path, headers=wa.who(wa.dani), json=body).status_code == 200
+    finally:
+        state.settings, state.http = original
+    with wa.platform.owner.begin() as connection:
+        contact = connection.execute(text("""SELECT mode, mode_reason, client_id FROM clinic_manager.wa_contacts
+            WHERE tenant_id = :tenant AND phone = '5511977776666'"""), {"tenant": wa.tenant}).mappings().one()
+        messages = connection.scalar(text("""SELECT count(*) FROM clinic_manager.wa_messages WHERE tenant_id = :tenant
+            AND phone = '5511977776666' AND author = 'equipe'"""), {"tenant": wa.tenant})
+        status, reminded = connection.execute(text("""SELECT status, reminded_at FROM clinic_manager.appointments
+            WHERE id = :id"""), {"id": appointment}).one()
+    # A equipe confirma à mão: a conversa fica com a equipe e o atendimento continua agendado.
+    assert contact["mode"] == "human" and contact["mode_reason"] == "Confirmação enviada pela equipe"
+    assert str(contact["client_id"]) == person["id"] and messages == 1
+    assert status == "scheduled" and reminded is not None
+
+    with wa.platform.owner.begin() as connection:
+        connection.execute(text("UPDATE clinic_manager.appointments SET status = 'confirmed' WHERE id = :id"),
+                           {"id": appointment})
+    state.settings = state.settings.model_copy(update={"whatsapp_service_url": "http://whatsapp"})
+    state.http = httpx.Client(transport=httpx.MockTransport(handler))
+    try:  # atendimento já confirmado não recebe a mensagem
+        assert wa.client.post(path, headers=wa.who(wa.dani), json={"text": "oi", "request_id": str(uuid4())}).status_code == 409
+    finally:
+        state.settings, state.http = original

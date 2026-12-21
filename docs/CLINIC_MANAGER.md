@@ -151,6 +151,24 @@ Publicar só com autorização. As fases 1 a 5 exigem backup, migrações `0024_
 - **Atendente do WhatsApp, cliente sem cadastro**: em 15/12 um cliente novo informou o nome e o atendente respondeu que "houve um erro" e não agendou. Causa provável (reproduzida em teste; os logs daquela hora se perderam com a troca do contêiner): com o nome, a IA preparou o agendamento e chamou `confirmar` na mesma resposta; a regra exige o sim depois do resumo e recusa, e a IA tratou a recusa como erro. Correção: a recusa explica que não é erro e manda mostrar o resumo e perguntar; o prompt diz que um sim anterior (antes do nome) não vale e que `confirmar` nunca vem na mesma resposta; recusas de ferramentas vão para o log como `clinic_bot_tool_refused` (só ferramenta e motivo fixo, sem dados do cliente). Teste: `test_clinic_whatsapp_newclient_postgres.py`.
 - **Tela cheia**: botão no cabeçalho (Fullscreen API sobre `.clinic-manager`, inclusive o painel de detalhes; sem a API, como no iPhone, ou se o navegador recusar, a classe `clinic-kiosk` fixa a ferramenta sobre a janela inteira), relógio, atualização da agenda a cada minuto em tela cheia e Wake Lock. Sem estilo inline (CSP). Não usa código do Barber Manager.
 
+### Confirmação pelo WhatsApp enviada pela equipe (21/12/2026, `0038_clinic_confirmation`)
+
+Pedido de 21/12/2026. No painel do atendimento **agendado e futuro**, o bloco "Confirmação pelo WhatsApp" traz o texto pronto (`confirmation_text`: nome, clínica, procedimento, profissional, dia e hora, com emojis), editável, e o botão "Enviar confirmação" (`GET`/`POST /clinic/whatsapp/appointments/{id}/confirmation`). Decisões do responsável:
+- a equipe confirma à mão: ao enviar, a conversa passa para a equipe (`mode = 'human'`, motivo "Confirmação enviada pela equipe"), então o "SIM" do cliente não é tratado pelo atendente nem muda a situação; a equipe clica em "Confirmar" na agenda;
+- pode enviar a cliente sem autorização de WhatsApp no cadastro (a tela avisa); quem respondeu SAIR/PARAR continua bloqueado;
+- a mensagem fica na conversa como autor `equipe` (`event_id = confirmacao:<atendimento>:<pedido>`, sem duplicar ao repetir o pedido) e marca `reminded_at`, para o lembrete automático não sair de novo.
+
+A `0038` só cria a política que deixa a equipe abrir o contato (`wa_contacts`) de um cliente que nunca escreveu; antes só o atendente criava. Reversão: `alembic downgrade 0037_mfa_opt_in`. Teste: `test_team_sends_appointment_confirmation`.
+
+### Vários procedimentos no mesmo atendimento (21/12/2026, `0039_clinic_appointment_groups`)
+
+Pedido de 21/12/2026 (opção B: reservar a agenda de cada profissional, não só incluir na comanda). Depois de agendar, o painel "Novo agendamento" oferece "+ Adicionar outro procedimento a este atendimento": o cliente fica fixo, o procedimento e a profissional podem ser outros, e os horários livres começam no fim do anterior ("Mostrar o dia todo" libera o mesmo horário com outra profissional; o encaixe também vale). "Concluir atendimento" encerra.
+- Banco: `appointments.group_id` aponta para o primeiro horário (o grupo é `coalesce(group_id, id)`); juntar por um horário extra aponta para o primeiro. Só o mesmo cliente; atendimento cancelado ou com comanda fechada não recebe mais procedimentos.
+- Cada horário continua sendo um atendimento na agenda da sua profissional, com regras de expediente, sobreposição, sala e equipamento próprias; remarcar e cancelar são por horário. O cartão mostra o selo "N procedimentos".
+- Comanda: uma só, presa ao primeiro horário (o índice único `sales_appointment` continua valendo). "Abrir comanda" em qualquer horário do grupo abre a mesma, com um item por procedimento (profissional e comissão de cada um; sessão de pacote ou já paga como no atendimento único). Procedimento agendado com a comanda já aberta entra nela. Fechar conclui todos os horários que já começaram.
+- A confirmação pelo WhatsApp lista todos os procedimentos do atendimento, com hora e profissional. O e-mail de confirmação continua saindo por horário.
+- Reversão: `alembic downgrade 0038_clinic_confirmation` (os horários ficam como atendimentos separados). Teste: `test_several_procedures_in_one_visit_share_one_sale`.
+
 ## 7. Sugestões futuras (não implementadas)
 
 - Módulo compartilhado de agenda (`agenda_models.AgendaSlug`) ainda aceita `clinica`; pode ser restringido a `barbearia` numa mudança separada do Barber Manager, se o responsável quiser.

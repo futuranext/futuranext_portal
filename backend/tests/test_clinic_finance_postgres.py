@@ -462,3 +462,50 @@ def test_invoice_per_sale_with_own_certificate(finance: Clinic, monkeypatch) -> 
     xml = finance.client.get(f"{finance.path()}/invoices/{first['id']}/xml", headers=who)
     assert xml.status_code == 200 and xml.content == b"<NFSe>ok</NFSe>"
     assert call(finance, "GET", "/invoices", finance.dani)[0]["id"] == first["id"]
+
+
+def test_several_procedures_in_one_visit_share_one_sale(finance: Clinic) -> None:
+    """Pedido de 21/12/2026: vários procedimentos no mesmo atendimento, com profissionais diferentes."""
+    team = setup_team(finance)
+    other = finance.post("/professionals", {"name": f"Dra. {uuid4().hex[:6]}", "commission_bp": 1000})
+    extra = finance.post("/procedures", {"name": f"Drenagem {uuid4().hex[:4]}", "duration_minutes": 30,
+                                         "price_cents": 9800, "professional_ids": [other["id"]]})
+    finance.post("/hours", {"professional_id": other["id"], "weekday": team["day"].weekday(),
+                            "opens_at": "09:00", "closes_at": "12:00"})
+    first = book(finance, team, "09:00").json()
+    joined = book(finance, team, "10:00", procedure_id=extra["id"], professional_id=other["id"], group_id=first["id"])
+    assert joined.status_code == 201, joined.text
+    joined = joined.json()
+    assert joined["group_id"] == first["id"]
+    # Juntar pelo horário extra aponta para o primeiro; cliente diferente é recusado.
+    third = book(finance, team, "10:30", procedure_id=extra["id"], professional_id=other["id"], group_id=joined["id"])
+    assert third.status_code == 201 and third.json()["group_id"] == first["id"]
+    stranger = finance.post("/clients", {"full_name": "Outra Pessoa"}, finance.dani)
+    refused = book(finance, team, "11:00", client_id=stranger["id"], group_id=first["id"])
+    assert refused.status_code == 409
+
+    sale = call(finance, "POST", "/sales", finance.dani, {"appointment_id": joined["id"]}, 201)
+    assert sale["appointment_id"] == first["id"] and len(sale["items"]) == 3
+    assert sale["total_cents"] == 18000 + 9800 + 9800
+    assert {item["professional_id"] for item in sale["items"]} == {team["professional"]["id"], other["id"]}
+    assert call(finance, "POST", "/sales", finance.dani, {"appointment_id": first["id"]}, 201)["id"] == sale["id"]
+
+    # Comanda já aberta: o procedimento novo do atendimento entra nela.
+    finance.post("/hours", {"professional_id": other["id"], "weekday": team["day"].weekday(),
+                            "opens_at": "13:00", "closes_at": "15:00"})
+    late = book(finance, team, "13:00", procedure_id=extra["id"], professional_id=other["id"], group_id=first["id"])
+    assert late.status_code == 201, late.text
+    assert len(call(finance, "GET", f"/sales/{sale['id']}", finance.dani)["items"]) == 4
+
+    with finance.platform.owner.begin() as connection:  # o atendimento já começou
+        connection.execute(text("""UPDATE clinic_manager.appointments SET starts_at = starts_at - interval '10 days',
+            ends_at = ends_at - interval '10 days' WHERE id = :id OR group_id = :id"""), {"id": first["id"]})
+    sale = call(finance, "GET", f"/sales/{sale['id']}", finance.dani)
+    call(finance, "POST", f"/sales/{sale['id']}/payments", finance.dani, {"method": "pix", "amount_cents": sale["total_cents"]}, 201)
+    assert call(finance, "POST", f"/sales/{sale['id']}/close", finance.dani)["status"] == "closed"
+    with finance.platform.owner.begin() as connection:
+        statuses = connection.execute(text("""SELECT DISTINCT status FROM clinic_manager.appointments
+            WHERE id = :id OR group_id = :id"""), {"id": first["id"]}).scalars().all()
+    assert statuses == ["completed"]
+    closed = book(finance, team, "11:00", group_id=first["id"])
+    assert closed.status_code == 409

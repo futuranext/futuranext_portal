@@ -24,7 +24,8 @@ CLIENT_FIELDS = ("full_name", "social_name", "phone", "email", "birth_date", "cp
 SETTINGS_FIELDS = ("minimum_notice_minutes", "booking_horizon_days", "cancellation_notice_minutes",
                    "slot_step_minutes")
 APPOINTMENT_FIELDS = ("id, kind, status, unit_id, professional_id, procedure_id, client_id, room_id, equipment_id, "
-                      "starts_at, ends_at, price_cents, label, notes, source, fit_in, cancel_reason, package_id, created_at")
+                      "starts_at, ends_at, price_cents, label, notes, source, fit_in, cancel_reason, package_id, group_id, "
+                      "created_at")
 DEFAULT_SETTINGS = {"minimum_notice_minutes": 60, "booking_horizon_days": 90,
                     "cancellation_notice_minutes": 1440, "slot_step_minutes": 15}
 LIST_LIMIT = 1000
@@ -255,6 +256,15 @@ class ClinicRepository:
             WHERE tenant_id = :tenant AND id = :id {'FOR UPDATE' if lock else ''}
         """, id=appointment_id)
 
+    def group(self, appointment_id: UUID) -> list[Record]:
+        """Horários do mesmo atendimento (vários procedimentos), o primeiro antes, cancelados fora."""
+        return self._all(f"""
+            SELECT {APPOINTMENT_FIELDS} FROM clinic_manager.appointments
+            WHERE tenant_id = :tenant AND kind = 'appointment' AND status NOT IN ('cancelled', 'no_show')
+              AND coalesce(group_id, id) = :id
+            ORDER BY group_id IS NOT NULL, starts_at, created_at
+        """, id=appointment_id)
+
     def by_request(self, request_id: UUID) -> Record | None:
         return self._one(f"""
             SELECT {APPOINTMENT_FIELDS}, request_digest FROM clinic_manager.appointments
@@ -275,12 +285,12 @@ class ClinicRepository:
         return self._one(f"""
             INSERT INTO clinic_manager.appointments (tenant_id, kind, status, unit_id, professional_id, procedure_id,
                 client_id, room_id, equipment_id, starts_at, ends_at, price_cents, label, notes, source, fit_in,
-                package_id, request_id, request_digest, created_by)
+                package_id, group_id, request_id, request_digest, created_by)
             VALUES (:tenant, :kind, :status, :unit_id, :professional_id, :procedure_id, :client_id, :room_id,
                 :equipment_id, :starts_at, :ends_at, :price_cents, :label, :notes, :source, :fit_in, :package_id,
-                :request_id, :request_digest, :actor)
+                :group_id, :request_id, :request_digest, :actor)
             RETURNING {APPOINTMENT_FIELDS}
-        """, actor=self.actor, **values)
+        """, actor=self.actor, **{"group_id": None, **values})
 
     def update_appointment(self, appointment_id: UUID, values: Record) -> Record | None:
         sets = ", ".join(f"{name} = :{name}" for name in values)

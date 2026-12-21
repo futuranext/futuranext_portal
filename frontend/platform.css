@@ -447,6 +447,10 @@ body.wide-tool .workspace-wrap { width: min(100% - 2rem, 112rem); }
 .clinic-booking > summary { font-size: 1.1rem; }
 .clinic-more > summary { cursor: pointer; color: var(--muted); font-size: .8rem; }
 .clinic-more[open] > summary { margin-bottom: .35rem; }
+.clinic-confirm { display: flex; flex-direction: column; gap: .4rem; }
+.clinic-group-banner { display: flex; flex-direction: column; gap: .4rem; padding: .6rem .8rem; border: 1px solid var(--green); border-radius: 10px; background: #f3fbf7; }
+.clinic-group-banner p { margin: 0; }
+.clinic-confirm textarea { width: 100%; min-height: 13rem; font: inherit; font-size: .85rem; line-height: 1.4; }
 .clinic-editor-panel { display: flex; flex-direction: column; gap: .6rem; padding: .9rem 1rem; border: 2px solid var(--green); border-radius: 12px; background: #fff; }
 .clinic-editor-top { display: flex; justify-content: space-between; align-items: center; gap: .6rem; }
 .clinic-editor-top h3 { font-size: 1.05rem; }

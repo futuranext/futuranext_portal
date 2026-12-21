@@ -109,6 +109,13 @@ export async function renderClinicManager(target, {tenant, signal, canEdit}) {
   // Comanda do atendimento em janela, sem sair da agenda; ao fechar, a agenda recarrega (situação atualizada).
   view.openSale = (appointmentId) => void openSaleDialog(base, appointmentId, {model, signal, onClose: () => void load(view.day)});
 
+  // Mensagem de confirmação do atendimento pelo WhatsApp (texto pronto, editável); a equipe confirma à mão.
+  view.confirmation = {
+    draft: (appointmentId) => api(`${base}/whatsapp/appointments/${resource(appointmentId)}/confirmation`, {signal, detail: true}),
+    send: (appointmentId, text, request_id) => api(`${base}/whatsapp/appointments/${resource(appointmentId)}/confirmation`,
+      {method: 'POST', body: {text, request_id}, signal, detail: true, timeoutMs: 30000}),
+  };
+
   async function draw() {
     drawNavigation();
     void refreshWaiting();

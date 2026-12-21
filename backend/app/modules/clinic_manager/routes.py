@@ -263,7 +263,9 @@ def availability(tenant_id: UUID, database: Data, identity: CurrentUser, procedu
 
 
 def _digest(body: AppointmentCreate | BlockCreate) -> str:
-    return sha256(body.model_dump_json(exclude={"request_id"}).encode()).hexdigest()
+    # group_id vazio fica de fora: pedidos anteriores ao campo mantêm o mesmo resumo.
+    skip = {"request_id"} | ({"group_id"} if getattr(body, "group_id", True) is None else set())
+    return sha256(body.model_dump_json(exclude=skip).encode()).hexdigest()
 
 
 def _replay(repo: ClinicRepository, request_id: UUID, digest: str) -> Record | None:
@@ -293,6 +295,7 @@ def create_appointment(tenant_id: UUID, body: AppointmentCreate, database: Data,
         _check_time(repo, body.professional_id, start, end, fit_in=body.fit_in)
         room = _room_for(repo, procedure, body.room_id, body.unit_id, start, end)
         equipment = body.equipment_id or procedure["equipment_id"]
+        group = _group_for(repo, body.group_id, body.client_id) if body.group_id else None
         price = procedure["price_cents"]
         if body.package_id:
             from .records import package_for_booking  # evita import circular
@@ -305,11 +308,32 @@ def create_appointment(tenant_id: UUID, body: AppointmentCreate, database: Data,
             "professional_id": body.professional_id, "procedure_id": body.procedure_id, "client_id": body.client_id,
             "room_id": room, "equipment_id": equipment, "starts_at": start, "ends_at": end,
             "price_cents": price, "label": procedure["name"][:120], "notes": body.notes,
-            "source": "manual", "fit_in": body.fit_in, "package_id": body.package_id,
+            "source": "manual", "fit_in": body.fit_in, "package_id": body.package_id, "group_id": group,
             "request_id": body.request_id, "request_digest": digest,
         })
+        if group:
+            sale = repo._one("""SELECT id FROM clinic_manager.sales WHERE tenant_id = :tenant AND appointment_id = :id
+                AND status = 'open'""", id=group)
+            if sale:  # comanda do atendimento já aberta: o procedimento novo entra nela
+                from .finance import appointment_item  # evita import circular
+
+                appointment_item(repo, sale["id"], created)
         enqueue(repo.connection, tenant_id, "confirmation", appointment_ref(created), identity.user_id)
         return created
+
+
+def _group_for(repo: ClinicRepository, appointment_id: UUID, client_id: UUID) -> UUID:
+    """Primeiro horário do atendimento ao qual o novo procedimento se junta."""
+    joined = require(repo.appointment(appointment_id), "Atendimento")
+    main = joined["group_id"] or joined["id"]
+    if joined["kind"] != "appointment" or joined["client_id"] != client_id:
+        raise HTTPException(409, "O procedimento extra precisa ser do mesmo cliente do atendimento.")
+    if not repo.group(main):
+        raise HTTPException(409, "Este atendimento foi cancelado. Faça um novo agendamento.")
+    if repo._one("""SELECT id FROM clinic_manager.sales WHERE tenant_id = :tenant AND appointment_id = :id
+            AND status = 'closed'""", id=main):
+        raise HTTPException(409, "A comanda deste atendimento já foi fechada. Faça um novo agendamento.")
+    return main
 
 
 def _check_time(repo: ClinicRepository, professional_id: UUID, start: datetime, end: datetime, *, fit_in: bool,

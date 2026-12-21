@@ -197,6 +197,8 @@ class AppointmentCreate(Strict):
     notes: LongText = ""
     # Sessão de um pacote já vendido: o atendimento sai com valor zero.
     package_id: UUID | None = None
+    # Outro procedimento no mesmo atendimento: qualquer horário do grupo (mesmo cliente); uma comanda só.
+    group_id: UUID | None = None
 
 
 class AppointmentUpdate(Strict):

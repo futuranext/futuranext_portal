@@ -338,8 +338,10 @@ def create_sale(tenant_id: UUID, body: SaleCreate, database: Data, identity: Cur
             appointment = require(repo.appointment(body.appointment_id), "Atendimento")
             if appointment["kind"] != "appointment" or appointment["status"] in ("cancelled", "no_show"):
                 raise HTTPException(409, "Só atendimentos ativos ou concluídos têm comanda.")
+            # Vários procedimentos no mesmo atendimento: uma comanda, presa ao primeiro horário do grupo.
+            anchor = appointment["group_id"] or appointment["id"]
             existing = _row(repo, """SELECT id FROM clinic_manager.sales WHERE tenant_id = :tenant
-                AND appointment_id = :appointment AND status <> 'cancelled'""", appointment=body.appointment_id)
+                AND appointment_id = :appointment AND status <> 'cancelled'""", appointment=anchor)
             if existing:
                 return sale_detail(repo, existing["id"])
             client_id = appointment["client_id"]
@@ -347,30 +349,36 @@ def create_sale(tenant_id: UUID, body: SaleCreate, database: Data, identity: Cur
             require(repo.client(client_id), "Cliente")
         sale = _row(repo, """INSERT INTO clinic_manager.sales (tenant_id, client_id, appointment_id, created_by)
             VALUES (:tenant, :client, :appointment, :actor) RETURNING id""",
-            client=client_id, appointment=body.appointment_id, actor=repo.actor)
+            client=client_id, appointment=anchor if appointment else None, actor=repo.actor)
         if appointment:
-            from_package = appointment["package_id"] is not None
-            prepaid = None
-            if not from_package:  # cliente com sessão já paga deste procedimento: baixa automática
-                lock_client(repo, appointment["client_id"])
-                prepaid = usable_package(repo, appointment["client_id"], appointment["procedure_id"], _today())
-            if prepaid:
-                _add_item(repo, sale["id"], {
-                    "kind": "procedure", "procedure_id": appointment["procedure_id"],
-                    "professional_id": appointment["professional_id"],
-                    "description": f"{appointment['label']} (sessão já paga)"[:160], "quantity": 1,
-                    "unit_price_cents": 0, "commission_bp": 0, "session_package_id": prepaid["id"],
-                })
-                return sale_detail(repo, sale["id"])
-            _add_item(repo, sale["id"], {
-                "kind": "procedure", "procedure_id": appointment["procedure_id"],
-                "professional_id": appointment["professional_id"],
-                "description": (f"{appointment['label']} (sessão do pacote)" if from_package
-                                else appointment["label"])[:160],
-                "quantity": 1, "unit_price_cents": appointment["price_cents"],
-                "commission_bp": 0 if from_package else _professional_commission(repo, appointment["professional_id"]),
-            })
+            for member in repo.group(anchor) or [appointment]:
+                appointment_item(repo, sale["id"], member)
         return sale_detail(repo, sale["id"])
+
+
+def appointment_item(repo: ClinicRepository, sale_id: UUID, appointment: Record) -> None:
+    """Item do procedimento de um horário na comanda (sessão do pacote, sessão já paga ou valor do atendimento)."""
+    from_package = appointment["package_id"] is not None
+    prepaid = None
+    if not from_package:  # cliente com sessão já paga deste procedimento: baixa automática
+        lock_client(repo, appointment["client_id"])
+        prepaid = usable_package(repo, appointment["client_id"], appointment["procedure_id"], _today())
+    if prepaid:
+        _add_item(repo, sale_id, {
+            "kind": "procedure", "procedure_id": appointment["procedure_id"],
+            "professional_id": appointment["professional_id"],
+            "description": f"{appointment['label']} (sessão já paga)"[:160], "quantity": 1,
+            "unit_price_cents": 0, "commission_bp": 0, "session_package_id": prepaid["id"],
+        })
+        return
+    _add_item(repo, sale_id, {
+        "kind": "procedure", "procedure_id": appointment["procedure_id"],
+        "professional_id": appointment["professional_id"],
+        "description": (f"{appointment['label']} (sessão do pacote)" if from_package
+                        else appointment["label"])[:160],
+        "quantity": 1, "unit_price_cents": appointment["price_cents"],
+        "commission_bp": 0 if from_package else _professional_commission(repo, appointment["professional_id"]),
+    })
 
 
 @router.get("/sales/{sale_id}")
@@ -550,10 +558,11 @@ def _finish_appointment(repo: ClinicRepository, appointment_id: UUID | None) -> 
     """Fechar a comanda conclui o atendimento ainda aberto (como no Avec), se o horário já começou."""
     if not appointment_id:
         return
-    appointment = repo.appointment(appointment_id, lock=True)
-    if (appointment and appointment["status"] in ("scheduled", "confirmed", "checked_in")
-            and appointment["starts_at"] <= datetime.now(UTC)):
-        repo.update_appointment(appointment_id, {"status": "completed"})
+    for member in repo.group(appointment_id):  # todos os horários do atendimento (vários procedimentos)
+        appointment = repo.appointment(member["id"], lock=True)
+        if (appointment and appointment["status"] in ("scheduled", "confirmed", "checked_in")
+                and appointment["starts_at"] <= datetime.now(UTC)):
+            repo.update_appointment(member["id"], {"status": "completed"})
 
 
 @router.post("/sales/{sale_id}/cancel")

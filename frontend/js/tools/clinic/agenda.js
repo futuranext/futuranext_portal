@@ -18,6 +18,60 @@ function entriesOf(model, day, professional) {
     && (!professional || item.professional_id === professional));
 }
 
+// Confirmação pelo WhatsApp: texto pronto (com emojis) e editável; a conversa passa para a equipe e o
+// atendimento só vira "Confirmado" quando a equipe marcar na agenda.
+function confirmationBlock(item, view) {
+  const status = statusMessage();
+  const message = element('textarea', {maxlength: 2000, 'aria-label': 'Mensagem de confirmação'});
+  const send = button('Enviar confirmação');
+  const info = element('p', {class: 'muted'});
+  const box = element('div', {class: 'clinic-confirm'}, info, message, element('div', {class: 'form-actions'}, send), status);
+  const block = element('details', {class: 'clinic-more'}, element('summary', {}, 'Confirmação pelo WhatsApp'), box);
+  let loaded = false;
+  function describe(draft) {
+    const notes = [];
+    if (!draft.connected) notes.push('WhatsApp não conectado (aba WhatsApp).');
+    if (!draft.phone) notes.push('Cliente sem celular válido no cadastro.');
+    if (draft.opted_out) notes.push('Cliente pediu para não receber mensagens (SAIR).');
+    if (draft.phone && !draft.whatsapp_opt_in) notes.push('Cliente sem autorização de WhatsApp no cadastro.');
+    if (draft.sent_at) notes.push(`Confirmação já enviada em ${new Date(draft.sent_at).toLocaleString('pt-BR', {dateStyle: 'short', timeStyle: 'short'})}.`);
+    notes.push('A resposta do cliente aparece em WhatsApp › Conversas; marque "Confirmar" aqui na agenda.');
+    info.textContent = notes.join(' ');
+    send.disabled = !draft.connected || !draft.phone || draft.opted_out;
+  }
+  block.addEventListener('toggle', async () => {
+    if (!block.open || loaded) return;
+    loaded = true;
+    send.disabled = true;
+    try {
+      const draft = await view.confirmation.draft(item.id);
+      message.value = draft.text;
+      describe(draft);
+    } catch (error) {
+      loaded = false;
+      status.className = 'status-message error';
+      status.textContent = error instanceof UserMessage ? error.message : 'Não foi possível preparar a mensagem.';
+    }
+  });
+  let pending = requestId();
+  send.addEventListener('click', runAction(send, status, async () => {
+    const text = message.value.trim();
+    if (!text) throw new UserMessage('Escreva a mensagem.');
+    const draft = await view.confirmation.send(item.id, text, pending);
+    pending = requestId();
+    describe(draft);
+    return 'Confirmação enviada pelo WhatsApp.';
+  }));
+  return block;
+}
+
+// Quantos horários (procedimentos) ativos tem o atendimento deste horário.
+function groupSize(item, model) {
+  const key = item.group_id ?? item.id;
+  return model.appointments.filter((other) => (other.group_id ?? other.id) === key
+    && !['cancelled', 'no_show'].includes(other.status)).length;
+}
+
 function entryCard(item, model, view, save) {
   const names = {pro: byId(model.professionals), room: byId(model.rooms), equipment: byId(model.equipment)};
   const status = statusMessage();
@@ -72,6 +126,7 @@ function entryCard(item, model, view, save) {
       badge(statusLabel[item.status] ?? item.status, tone[item.status]),
       item.fit_in ? badge('Encaixe', 'info') : null,
       item.package_id ? badge('Pacote', 'info') : null,
+      groupSize(item, model) > 1 ? badge(`${groupSize(item, model)} procedimentos`, 'info') : null,
       item.anamnesis_pending ? badge('Anamnese pendente', 'warn') : null,
     ),
     element('p', {}, isBlock ? item.label : element('span', {}, element('strong', {}, item.client_name ?? 'Cliente'),
@@ -81,6 +136,8 @@ function entryCard(item, model, view, save) {
       .filter(Boolean).join(' · ')),
     item.notes ? element('p', {class: 'muted'}, item.notes) : null,
     actions,
+    !isBlock && item.status === 'scheduled' && item.client_id && view.confirmation
+      && new Date(item.starts_at) > new Date() ? confirmationBlock(item, view) : null,
     more.childElementCount ? element('details', {class: 'clinic-more'}, element('summary', {}, 'Cancelar ou remarcar'), more) : null,
     status);
 }
@@ -116,7 +173,9 @@ function openDrawer(item, model, view, save) {
 }
 
 function chip(item, model, view, save, extra = {}) {
-  const label = item.kind === 'block' ? item.label : `${item.client_name ?? 'Cliente'} · ${item.label}`;
+  const size = item.kind === 'block' ? 1 : groupSize(item, model);
+  const label = item.kind === 'block' ? item.label
+    : `${item.client_name ?? 'Cliente'} · ${item.label}${size > 1 ? ` · ${size} proced.` : ''}`;
   const control = element('button', {type: 'button', class: `clinic-chip ${item.status}${item.fit_in ? ' fit' : ''}`,
     title: `${hour(item.starts_at)}–${hour(item.ends_at)} · ${label} · ${statusLabel[item.status] ?? ''}`, ...extra},
   element('strong', {}, `${hour(item.starts_at)}–${hour(item.ends_at)}`), element('span', {}, label));
@@ -284,7 +343,10 @@ function dayBoard(model, view, save, redraw, load) {
       : element('p', {class: 'muted'}, 'Cadastre profissionais, procedimentos e expediente na aba Equipe para começar.'));
 }
 
-function bookingPanel(base, model, view, signal, save) {
+// Vários procedimentos no mesmo atendimento: depois de agendar, "+ Adicionar outro procedimento" mantém o
+// cliente e liga o novo horário ao primeiro (group_id). Cada procedimento fica na agenda da sua profissional;
+// a comanda é uma só para o atendimento.
+function bookingPanel(base, model, view, signal, save, load) {
   const procedures = activeOnly(model.procedures);
   const status = statusMessage();
   const clientSelect = element('select', {name: 'client_id', required: true}, element('option', {value: ''}, 'Selecione'));
@@ -316,6 +378,13 @@ function bookingPanel(base, model, view, signal, save) {
     clientPackages = clientSelect.value ? await api(`${base}/clients/${resource(clientSelect.value)}/packages`, {signal}).catch(() => []) : [];
     packageOptions();
   });
+  const group = view.bookingGroup;
+  if (group) {
+    clientSelect.append(element('option', {value: group.client_id}, group.client_label));
+    clientSelect.value = group.client_id;
+    clientSelect.dispatchEvent(new Event('change'));
+    day.value = group.day;
+  }
 
   function performers() {
     const able = new Set(model.links.filter((link) => link.procedure_id === procedure.value).map((link) => link.professional_id));
@@ -326,9 +395,18 @@ function bookingPanel(base, model, view, signal, save) {
 
   async function book(body, message) {
     if (!clientSelect.value) throw new UserMessage('Escolha o cliente.');
-    await save('/appointments', {method: 'POST', body: {request_id: requestId(), client_id: clientSelect.value,
-      procedure_id: procedure.value, notes: notes.value.trim(), package_id: packageChoice.value || null, ...body}}, message,
-    {409: 'Esse horário acabou de ser ocupado ou está fora do expediente. Busque os horários de novo.'});
+    const created = await save('/appointments', {method: 'POST', body: {request_id: requestId(), client_id: clientSelect.value,
+      procedure_id: procedure.value, notes: notes.value.trim(), package_id: packageChoice.value || null,
+      group_id: group?.id ?? null, ...body}}, message, {409: 'Esse horário acabou de ser ocupado ou está fora do expediente. Busque os horários de novo.'},
+    {stay: true});
+    const label = clientSelect.selectedOptions[0]?.textContent ?? 'Cliente';
+    const ends = group && new Date(group.ends_at) > new Date(created.ends_at) ? group.ends_at : created.ends_at;
+    view.bookingOpen = true;
+    view.bookingLast = {id: group?.id ?? created.id, client_id: created.client_id, client_label: label,
+      day: local(created.starts_at).slice(0, 10), ends_at: ends, count: (group?.count ?? 0) + 1};
+    view.bookingGroup = null;
+    await load(view.day);
+    return message;
   }
 
   const search = button('Ver horários livres');
@@ -336,7 +414,9 @@ function bookingPanel(base, model, view, signal, save) {
     if (!procedure.value) throw new UserMessage('Escolha o procedimento.');
     const query = new URLSearchParams({procedure_id: procedure.value, day: day.value});
     if (professional.value) query.set('professional_id', professional.value);
-    const found = await api(`${base}/availability?${query}`, {signal});
+    const all = await api(`${base}/availability?${query}`, {signal});
+    // No procedimento extra, os horários começam no fim do anterior (salvo "mostrar o dia todo").
+    const found = group && !wholeDay.checked ? all.filter((item) => new Date(item.starts_at) >= new Date(group.ends_at)) : all;
     slots.replaceChildren(...(found.length ? found.map((item) => {
       const choice = button(`${hour(item.starts_at)} · ${item.professional}`, true);
       choice.addEventListener('click', runAction(choice, status, () => book({professional_id: item.professional_id,
@@ -346,7 +426,9 @@ function bookingPanel(base, model, view, signal, save) {
     return null;
   }));
 
+  const wholeDay = element('input', {type: 'checkbox'});
   const fitWhen = element('input', {type: 'datetime-local', 'aria-label': 'Horário do encaixe'});
+  if (group) fitWhen.value = local(group.ends_at);
   const fitButton = button('Agendar encaixe', true);
   fitButton.addEventListener('click', runAction(fitButton, status, () => {
     if (!professional.value) throw new UserMessage('Para o encaixe, escolha o profissional.');
@@ -367,11 +449,31 @@ function bookingPanel(base, model, view, signal, save) {
       }
     }));
 
+  const last = view.bookingLast;
+  let banner = null;
+  if (group) {
+    const finish = button('Concluir atendimento', true);
+    finish.addEventListener('click', () => { view.bookingGroup = null; view.bookingLast = null; void load(view.day); });
+    banner = element('div', {class: 'clinic-group-banner'},
+      element('p', {}, element('strong', {}, `Outro procedimento para ${group.client_label}`),
+        ` · ${group.count} procedimento(s) até ${hour(group.ends_at)}. Escolha o procedimento e a profissional; a comanda será uma só.`),
+      element('div', {class: 'form-actions'}, finish));
+  } else if (last) {
+    const more = button('+ Adicionar outro procedimento a este atendimento');
+    more.addEventListener('click', () => { view.bookingGroup = last; view.bookingLast = null; void load(view.day); });
+    const done = button('Fechar', true);
+    done.addEventListener('click', () => { view.bookingLast = null; void load(view.day); });
+    banner = element('div', {class: 'clinic-group-banner'},
+      element('p', {}, element('strong', {}, `Agendado para ${last.client_label}`),
+        last.count > 1 ? ` · ${last.count} procedimentos no mesmo atendimento.` : '. O cliente vai fazer mais de um procedimento?'),
+      element('div', {class: 'form-actions'}, more, done));
+  }
   return element('details', {class: 'clinic-disclosure clinic-booking', open: view.bookingOpen},
     element('summary', {}, 'Novo agendamento'),
-    procedures.length ? element('div', {class: 'stack compact'},
-      field('Cliente', clientBox), quick,
+    procedures.length ? element('div', {class: 'stack compact'}, banner,
+      group ? field('Cliente', element('p', {}, group.client_label)) : field('Cliente', clientBox), group ? null : quick,
       field('Procedimento', procedureBox), packageField, field('Profissional', professional), field('Dia', day), notes,
+      group ? element('label', {class: 'check'}, wholeDay, 'Mostrar o dia todo (mesmo horário com outra profissional)') : null,
       element('div', {class: 'form-actions'}, search), slots,
       element('details', {class: 'clinic-disclosure'}, element('summary', {}, 'Encaixe (fora do expediente ou no mesmo horário)'),
         element('div', {class: 'form-actions'}, fitWhen, fitButton), fitHint),
@@ -402,7 +504,7 @@ function blockPanel(model, view, save) {
 export function agendaView(base, model, view, signal, save, redraw, load) {
   document.querySelector('.clinic-drawer')?.remove();
   return element('div', {class: 'stack'},
-    bookingPanel(base, model, view, signal, save),
+    bookingPanel(base, model, view, signal, save, load),
     dayBoard(model, view, save, redraw, load),
     blockPanel(model, view, save));
 }
