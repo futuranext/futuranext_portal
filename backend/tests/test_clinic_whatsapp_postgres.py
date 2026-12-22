@@ -24,8 +24,9 @@ from app.dependencies import authenticate, get_database
 from app.main import create_app
 from app.modules.bot_channel import channel_key, seal
 from app.modules.clinic_manager.ai import AIUnavailable, Reply, ToolCall, Usage
-from app.modules.clinic_manager.bot import Engine, EngineSettings
+from app.modules.clinic_manager.bot import Engine, EngineSettings, system_prompt
 from app.modules.clinic_manager.models import CLINIC_TZ
+from app.modules.clinic_manager.repository import ClinicRepository
 from app.repository import Repository
 from app.settings import Settings
 
@@ -266,10 +267,14 @@ def test_reminder_is_sent_once(wa: Clinic) -> None:
                     :request, repeat('a', 64))"""), {"tenant": wa.tenant, "pro": team["professional"]["id"],
             "proc": team["procedure"]["id"], "client": team["client"]["id"], "start": start,
             "end": start + timedelta(hours=1), "request": uuid4()})
+    contact = {"address": "Rua das Flores, 10 - Centro", "maps_url": "https://maps.app.goo.gl/abc123"}
+    wa.client.put(f"{wa.path()}/settings/contact", headers=wa.who(wa.carol), json=contact).raise_for_status()
     sent: list[dict] = []
     bot = engine(wa, Script(), sent)
     assert bot.notify(wa.tenant)["lembrete"] >= 1
     assert "Lembrete" in sent[-1]["message"] and start.astimezone(CLINIC_TZ).strftime("%H:%M") in sent[-1]["message"]
+    assert "📍 Rua das Flores, 10 - Centro" in sent[-1]["message"]
+    assert "Como chegar: https://maps.app.goo.gl/abc123" in sent[-1]["message"]
     count = len(sent)
     assert bot.notify(wa.tenant)["lembrete"] == 0 and len(sent) == count
 
@@ -348,8 +353,13 @@ def test_team_sends_appointment_confirmation(wa: Clinic) -> None:
             "pro": team["professional"]["id"], "proc": team["procedure"]["id"], "client": person["id"],
             "start": start, "end": start + timedelta(hours=1), "request": uuid4()})
     path = f"{wa.path()}/whatsapp/appointments/{appointment}/confirmation"
+    wa.client.put(f"{wa.path()}/settings/contact", headers=wa.who(wa.carol), json={}).raise_for_status()
+    assert "Como chegar" not in wa.client.get(path, headers=wa.who(wa.dani)).json()["text"]
+    wa.client.put(f"{wa.path()}/settings/contact", headers=wa.who(wa.carol),
+                  json={"maps_url": "https://maps.app.goo.gl/xyz"}).raise_for_status()
 
     draft = wa.client.get(path, headers=wa.who(wa.dani)).json()
+    assert "🗺️ Como chegar: https://maps.app.goo.gl/xyz" in draft["text"] and "📍" not in draft["text"]
     assert draft["connected"] and draft["phone"] == "5511977776666" and not draft["whatsapp_opt_in"]
     assert "Joana" in draft["text"] and "Limpeza" in draft["text"] and "✅" in draft["text"]
     assert start.astimezone(CLINIC_TZ).strftime("%H:%M") in draft["text"] and draft["sent_at"] is None
@@ -395,3 +405,31 @@ def test_team_sends_appointment_confirmation(wa: Clinic) -> None:
         assert wa.client.post(path, headers=wa.who(wa.dani), json={"text": "oi", "request_id": str(uuid4())}).status_code == 409
     finally:
         state.settings, state.http = original
+
+
+def test_admin_saves_clinic_contact_for_messages_and_bot(wa: Clinic) -> None:
+    route = f"{wa.path()}/settings/contact"
+    body = {"address": "Av. Brasil, 500 - Sala 3", "maps_url": "https://www.google.com/maps/place/Clinica",
+            "phone": "(11) 3333-4444", "instagram": "https://www.instagram.com/clinica.bela/", "website": "clinicabela.com.br",
+            "email": "Contato@ClinicaBela.com.br", "directions": "Estacionamento conveniado em frente."}
+    # Só o administrador da clínica altera; a recepção vê os dados no cadastro geral.
+    assert wa.client.put(route, headers=wa.who(wa.dani), json=body).status_code == 403
+    saved = wa.client.put(route, headers=wa.who(wa.carol), json=body)
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["instagram"] == "@clinica.bela" and saved.json()["website"] == "https://clinicabela.com.br"
+    assert saved.json()["email"] == "contato@clinicabela.com.br"
+    overview = wa.client.get(wa.path(), headers=wa.who(wa.dani)).json()
+    assert overview["contact"]["maps_url"] == body["maps_url"]
+    assert overview["settings"]["slot_step_minutes"] == 15  # configurações da agenda intactas
+    for wrong in ({"maps_url": "https://evil.example/maps"}, {"maps_url": "http://maps.app.goo.gl/x"},
+                  {"instagram": "@@ bad"}, {"email": "x"}):
+        assert wa.client.put(route, headers=wa.who(wa.carol), json=wrong).status_code == 422
+
+    with wa.platform.owner.begin() as connection:
+        info = ClinicRepository(connection, wa.tenant, None).contact()
+    prompt = system_prompt("Clínica", {"greeting": "", "knowledge": ""}, {"name": "Ana"}, None, datetime.now(UTC),
+                           info=info)
+    assert "DADOS DA CLÍNICA" in prompt and "https://www.google.com/maps/place/Clinica" in prompt
+    assert "@clinica.bela" in prompt and "Estacionamento conveniado" in prompt
+    assert "Link do Google Maps:" not in system_prompt("Clínica", {"greeting": "", "knowledge": ""}, {"name": "Ana"}, None,
+                                                   datetime.now(UTC))

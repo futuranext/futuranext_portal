@@ -154,6 +154,53 @@ class Settings(Strict):
     slot_step_minutes: Literal[5, 10, 15, 20, 30, 60] = 15
 
 
+MAPS_HOST = re.compile(r"(?:[a-z0-9-]+\.)*(?:google\.[a-z.]{2,10}|goo\.gl|g\.page|g\.co)")
+
+
+def maps_link(value: str) -> str:
+    value = value.strip()
+    if not value:
+        return ""
+    match = re.fullmatch(r"https://([^/?#\s]+)[^\s]*", value)
+    if not match or not MAPS_HOST.fullmatch(match.group(1).lower()):
+        raise ValueError("Cole o link de compartilhamento do Google Maps (começa com https://maps.app.goo.gl/ ou https://www.google.com/maps/).")
+    return value
+
+
+def instagram_handle(value: str) -> str:
+    value = value.strip()
+    if not value:
+        return ""
+    match = re.fullmatch(r"(?:https?://)?(?:www\.)?instagram\.com/([A-Za-z0-9._]{1,30})/?(?:\?\S*)?", value)
+    handle = match.group(1) if match else value.removeprefix("@")
+    if not re.fullmatch(r"[A-Za-z0-9._]{1,30}", handle):
+        raise ValueError("Instagram: informe o @ da clínica (ex.: @minhaclinica) ou o link do perfil.")
+    return f"@{handle}"
+
+
+def site_link(value: str) -> str:
+    value = value.strip()
+    if not value:
+        return ""
+    if not re.match(r"https?://", value):
+        value = f"https://{value}"
+    if not re.fullmatch(r"https?://[^\s/?#]+\.[^\s/?#]{2,}[^\s]*", value):
+        raise ValueError("Site inválido.")
+    return value
+
+
+class ClinicContact(Strict):
+    """Dados da clínica para os clientes: vão nas mensagens do WhatsApp e no atendente virtual."""
+    address: Annotated[str, StringConstraints(strip_whitespace=True, max_length=300)] = ""
+    maps_url: Annotated[str, StringConstraints(max_length=500), AfterValidator(maps_link)] = ""
+    phone: Annotated[str, StringConstraints(strip_whitespace=True, max_length=40)] = ""
+    instagram: Annotated[str, StringConstraints(max_length=100), AfterValidator(instagram_handle)] = ""
+    website: Annotated[str, StringConstraints(max_length=290), AfterValidator(site_link)] = ""
+    email: Annotated[str, StringConstraints(max_length=320),
+                     AfterValidator(lambda value: email_address(value) or "")] = ""
+    directions: Annotated[str, StringConstraints(strip_whitespace=True, max_length=500)] = ""
+
+
 # --- Clientes --------------------------------------------------------------------------------
 
 class ClientInput(Strict):

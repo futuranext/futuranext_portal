@@ -42,7 +42,7 @@ from ..whatsapp import (
     status_response,
     token_hash,
 )
-from .bot import SendFailed, local_day, local_time, send_text
+from .bot import SendFailed, local_day, local_time, location_lines, send_text
 from .models import SLUG, phone_number
 from .routes import clinic
 
@@ -416,7 +416,7 @@ def _confirmation_target(repo, appointment_id: UUID) -> dict:
     return found
 
 
-def confirmation_text(company: str, target: dict) -> str:
+def confirmation_text(company: str, target: dict, info: dict | None = None) -> str:
     first = (target["client_name"] or "").split(" ")[0]
     items = target["items"]
 
@@ -429,9 +429,10 @@ def confirmation_text(company: str, target: dict) -> str:
         body = f"{line(items[0], hour=False)}\n📅 {local_day(start)} às {local_time(start)}"
     else:
         body = f"📅 {local_day(start)}\n" + "\n".join(line(item, hour=True) for item in items)
+    location = "\n".join(location_lines(info))
     return (f"Olá{', ' + first if first else ''}! 😊\n"
             f"Passando para confirmar seu horário na {company}:\n"
-            f"{body}\n\n"
+            f"{body}\n\n" + (f"{location}\n\n" if location else "") +
             "Podemos confirmar? Responda SIM ✅ ou escreva aqui se precisar remarcar.")
 
 
@@ -454,7 +455,7 @@ def confirmation_draft(tenant_id: UUID, appointment_id: UUID, database: Data, id
         sent = repo._one("""SELECT max(created_at) AS at FROM clinic_manager.wa_messages
             WHERE tenant_id = :tenant AND phone = :phone AND author = 'equipe' AND event_id LIKE :event""",
             phone=target["phone"], event=f"confirmacao:{appointment_id}:%") if target["phone"] else None
-        return ConfirmationDraft(text=confirmation_text(company_name(repo, tenant_id), target), phone=target["phone"],
+        return ConfirmationDraft(text=confirmation_text(company_name(repo, tenant_id), target, repo.contact()), phone=target["phone"],
                                  whatsapp_opt_in=bool(target["whatsapp_opt_in"]), connected=connected,
                                  opted_out=bool(contact and contact["opted_out"]), sent_at=sent and sent["at"])
 

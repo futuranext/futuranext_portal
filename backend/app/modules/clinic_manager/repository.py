@@ -26,6 +26,7 @@ SETTINGS_FIELDS = ("minimum_notice_minutes", "booking_horizon_days", "cancellati
 APPOINTMENT_FIELDS = ("id, kind, status, unit_id, professional_id, procedure_id, client_id, room_id, equipment_id, "
                       "starts_at, ends_at, price_cents, label, notes, source, fit_in, cancel_reason, package_id, group_id, "
                       "created_at")
+CONTACT_FIELDS = ("address", "maps_url", "phone", "instagram", "website", "email", "directions")
 DEFAULT_SETTINGS = {"minimum_notice_minutes": 60, "booking_horizon_days": 90,
                     "cancellation_notice_minutes": 1440, "slot_step_minutes": 15}
 LIST_LIMIT = 1000
@@ -56,6 +57,21 @@ class ClinicRepository:
         return self._one(f"""
             INSERT INTO clinic_manager.settings (tenant_id, {columns})
             VALUES (:tenant, {', '.join(':' + name for name in SETTINGS_FIELDS)})
+            ON CONFLICT (tenant_id) DO UPDATE SET {updates}, updated_at = now()
+            RETURNING {columns}
+        """, **values)
+
+    def contact(self) -> Record:
+        """Endereço, Google Maps, telefone, Instagram… da clínica (dados da empresa, não de clientes)."""
+        row = self._one(f"SELECT {', '.join(CONTACT_FIELDS)} FROM clinic_manager.settings WHERE tenant_id = :tenant")
+        return row or dict.fromkeys(CONTACT_FIELDS, "")
+
+    def save_contact(self, values: Record) -> Record:
+        columns = ", ".join(CONTACT_FIELDS)
+        updates = ", ".join(f"{name} = EXCLUDED.{name}" for name in CONTACT_FIELDS)
+        return self._one(f"""
+            INSERT INTO clinic_manager.settings (tenant_id, {columns})
+            VALUES (:tenant, {', '.join(':' + name for name in CONTACT_FIELDS)})
             ON CONFLICT (tenant_id) DO UPDATE SET {updates}, updated_at = now()
             RETURNING {columns}
         """, **values)

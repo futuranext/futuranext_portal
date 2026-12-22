@@ -3,7 +3,7 @@
 import {api, ApiError, resource} from '../../client.js';
 import {button, element, focusHeading, notice, statusMessage, UserMessage} from '../../ui.js';
 import {agendaView} from './agenda.js';
-import {proceduresView, settingsView, structureView, teamView} from './catalog.js';
+import {contactView, proceduresView, settingsView, structureView, teamView} from './catalog.js';
 import {clientsView, openClientDialog} from './clients.js';
 import {budgetsView, templatesPanel} from './records.js';
 import {communicationsPanel, financeView, openSaleDialog, salesView, stockView} from './finance.js';
@@ -140,7 +140,7 @@ export async function renderClinicManager(target, {tenant, signal, canEdit}) {
     else if (selected === 'campaigns') body = await campaignsView(base, model, signal);
     else if (selected === 'loyalty') body = await loyaltyView(base, signal);
     else if (selected === 'fiscal') body = await fiscalView(base, tenant.id, signal, canEdit);
-    else body = element('div', {class: 'stack'}, settingsView(model, canEdit, save), canEdit ? await templatesPanel(base, signal) : null,
+    else body = element('div', {class: 'stack'}, settingsView(model, canEdit, save), contactView(model, canEdit, save), canEdit ? await templatesPanel(base, signal) : null,
       canEdit ? await communicationsPanel(base, signal) : null);
     if (signal?.aborted) return;
     content.replaceChildren(body);

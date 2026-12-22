@@ -225,3 +225,29 @@ export function settingsView(model, canEdit, save) {
     },
   }, 'Configurações salvas.')));
 }
+
+// Dados da clínica para os clientes: vão na confirmação e no lembrete do WhatsApp e no atendente virtual.
+export function contactView(model, canEdit, save) {
+  if (!canEdit) return null;
+  const value = model.contact || {};
+  const input = (label, name, attributes, hint) => inputField(label, name, {value: value[name] || '', ...attributes}, hint);
+  return panel('Dados da clínica', element('p', {class: 'muted'},
+    'Aparecem para os clientes: o endereço e o link do Google Maps vão na mensagem de confirmação e no lembrete do WhatsApp, ' +
+    'e o atendente virtual usa todos estes dados para responder sobre endereço, como chegar e contatos.'),
+  actionForm([
+    input('Endereço completo', 'address', {maxlength: 300, placeholder: 'Rua, número, bairro, cidade'}),
+    input('Link do Google Maps', 'maps_url', {type: 'url', maxlength: 500, placeholder: 'https://maps.app.goo.gl/...'},
+      'No Google Maps, abra a clínica, toque em "Compartilhar" e copie o link.'),
+    field('Como chegar (opcional)', element('textarea', {name: 'directions', maxlength: 500, rows: 3,
+      placeholder: 'Ponto de referência, estacionamento, andar, interfone…'}, value.directions || '')),
+    element('div', {class: 'form-grid'},
+      input('Telefone', 'phone', {type: 'tel', maxlength: 40, placeholder: '(11) 99999-9999'}),
+      input('Instagram', 'instagram', {maxlength: 100, placeholder: '@suaclinica'}),
+      input('Site', 'website', {maxlength: 290, placeholder: 'https://...'}),
+      input('E-mail', 'email', {type: 'email', maxlength: 320})),
+  ], 'Salvar dados da clínica', async (data) => void await save('/settings/contact', {
+    method: 'PUT',
+    body: Object.fromEntries(['address', 'maps_url', 'directions', 'phone', 'instagram', 'website', 'email']
+      .map((name) => [name, text(data, name)])),
+  }, 'Dados da clínica salvos.', {422: 'Confira os dados: o link precisa ser do Google Maps (https://maps.app.goo.gl/...), o Instagram é o @ da clínica e o e-mail precisa ser válido.'})));
+}

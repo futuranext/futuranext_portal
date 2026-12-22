@@ -26,6 +26,7 @@ from .models import (
     AppointmentUpdate,
     BlockCreate,
     ClientInput,
+    ClinicContact,
     EquipmentInput,
     HoursInput,
     ProcedureInput,
@@ -87,6 +88,7 @@ def overview(tenant_id: UUID, database: Data, identity: CurrentUser,
         return {
             "range_start": first.isoformat(), "range_end": last.isoformat(),
             "settings": repo.settings(),
+            "contact": repo.contact(),
             **{table: repo.catalog(table) for table in ("units", "rooms", "equipment", "professionals", "procedures")},
             "links": repo.links(),
             "hours": repo.hours(),
@@ -98,6 +100,12 @@ def overview(tenant_id: UUID, database: Data, identity: CurrentUser,
 def save_settings(tenant_id: UUID, body: Settings, database: Data, identity: CurrentUser) -> dict:
     with clinic(database, identity, tenant_id, admin=True) as repo:
         return repo.save_settings(body.model_dump())
+
+
+@router.put("/settings/contact")
+def save_contact(tenant_id: UUID, body: ClinicContact, database: Data, identity: CurrentUser) -> dict:
+    with clinic(database, identity, tenant_id, admin=True) as repo:
+        return repo.save_contact(body.model_dump())
 
 
 # --- Cadastros -----------------------------------------------------------------------------------

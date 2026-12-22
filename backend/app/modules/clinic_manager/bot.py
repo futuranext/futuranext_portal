@@ -174,6 +174,9 @@ class Store:
     def company(self) -> str:
         return self.connection.scalar(text("SELECT clinic_manager.wa_company(:tenant)"), {"tenant": self.tenant}) or ""
 
+    def contact_info(self) -> Record:
+        return self.clinic.contact()
+
     def contact(self, phone: str, name: str | None = None) -> Record:
         self.connection.execute(text("""INSERT INTO clinic_manager.wa_contacts (tenant_id, phone, name)
             VALUES (:tenant, :phone, :name) ON CONFLICT (tenant_id, phone) DO NOTHING"""),
@@ -700,12 +703,34 @@ def greeting_text(settings: Record, company: str, contact: Record, client: Recor
     return re.sub(r"\s*,\s*([!?.])", r"\1", text_) if not first else text_
 
 
+def location_lines(info: Record | None) -> list[str]:
+    """Endereço e link do Google Maps para as mensagens ao cliente (Configurações > Dados da clínica)."""
+    info = info or {}
+    lines = [f"📍 {info['address']}"] if info.get("address") else []
+    if info.get("maps_url"):
+        lines.append(f"🗺️ Como chegar: {info['maps_url']}")
+    return lines
+
+
+CONTACT_LABELS = (("address", "Endereço"), ("maps_url", "Link do Google Maps"), ("directions", "Como chegar"),
+                  ("phone", "Telefone"), ("instagram", "Instagram"), ("website", "Site"), ("email", "E-mail"))
+
+
+def contact_block(info: Record | None) -> str:
+    lines = [f"- {label}: {info[key]}" for key, label in CONTACT_LABELS if info and info.get(key)]
+    if not lines:
+        return ""
+    return ("\nDADOS DA CLÍNICA (cadastrados pela equipe; use quando o cliente perguntar endereço, como chegar, "
+            "telefone, Instagram ou site; copie links e números exatamente como estão aqui)\n" + "\n".join(lines) + "\n")
+
+
 def system_prompt(company: str, settings: Record, contact: Record, client: Record | None, now: datetime,
-                  salutation: bool = False) -> str:
+                  salutation: bool = False, info: Record | None = None) -> str:
     today = now.astimezone(CLINIC_TZ)
     who = (f"Cliente cadastrado: {client['social_name'] or client['full_name']}." if client
            else f"Cliente sem cadastro (nome no WhatsApp: {contact.get('name') or 'desconhecido'}).")
-    extra = f"\nINFORMAÇÕES DA CLÍNICA (escritas pela equipe)\n{settings['knowledge']}\n" if settings.get("knowledge") else ""
+    extra = contact_block(info)
+    extra += f"\nINFORMAÇÕES DA CLÍNICA (escritas pela equipe)\n{settings['knowledge']}\n" if settings.get("knowledge") else ""
     pending = (contact.get("state") or {}).get("pendente") or {}
     created = pending.get("criado")
     if created and now - datetime.fromisoformat(created) <= PENDING_TTL:
@@ -721,6 +746,7 @@ def system_prompt(company: str, settings: Record, contact: Record, client: Recor
 O QUE VOCÊ FAZ
 - Acolhe o cliente, entende a queixa e orienta para a avaliação ou o procedimento certo (veja ATENDIMENTO CONSULTIVO).
 - Informa procedimentos, duração, preparo e cuidados gerais (use procedimentos).
+- Informa endereço, como chegar, telefone, Instagram e site da clínica (use DADOS DA CLÍNICA, quando houver).
 - Mostra horários livres e agenda, remarca, cancela ou confirma presença (use as ferramentas).
 - Informa as sessões restantes dos pacotes do cliente (use pacotes).
 - Passa para a equipe quando o cliente pedir, quando houver reclamação, dúvida de saúde ou algo que você não sabe.
@@ -739,7 +765,8 @@ ATENDIMENTO CONSULTIVO (pedido da clínica: humanizado, sem mandar valor de cara
 - Se o cliente já sabe o que quer e pede para agendar, agende direto, sem insistir na avaliação.
 
 REGRAS
-1. Nunca invente procedimentos, preços, horários ou regras: use só o que as ferramentas retornam.
+1. Nunca invente procedimentos, preços, horários, regras, endereço ou contatos: use só o que as ferramentas
+   retornam e os dados da clínica abaixo. Se o dado não estiver aqui, ofereça passar para a equipe.
 2. Saúde: você não é profissional de saúde. Não faça diagnóstico, não indique tratamento, medicamento ou dose,
    não diga se um procedimento é seguro para a condição do cliente. Para gestação, alergias, doenças, uso de
    medicamentos ou reações, diga que a avaliação é feita pelo profissional na clínica e ofereça passar para a equipe.
@@ -878,7 +905,7 @@ class Engine:
                 limited = True
             else:
                 limited = False
-                company = store.company()
+                company, info = store.company(), store.contact_info()
                 client = store.clinic.client(contact["client_id"]) if contact["client_id"] else None
                 history = store.history(phone)
         key = f"bot:{items[-1]['event_id']}"
@@ -901,7 +928,7 @@ class Engine:
             log("confirmed", tenant=tenant_id, changed=turn.changed)
             return self._deliver(tenant_id, channel, phone, receipt, key, ids, attempts) or "replied"
         try:
-            prompt = system_prompt(company, settings, contact, client, now, salutation)
+            prompt = system_prompt(company, settings, contact, client, now, salutation, info)
             if turn.note:
                 prompt += (f"\nO cliente disse sim e o sistema tentou gravar, mas recusou: {turn.note} Nada foi gravado. "
                            "Explique com calma, chame horarios para ver os livres agora e ofereça só os que ela retornar.\n")
@@ -1011,6 +1038,7 @@ class Engine:
         counts = {"lembrete": 0, "retorno": 0, "campanha": 0}
         with self.store(tenant_id) as store:
             settings, channel, company = store.settings(), store.channel(), store.company()
+            info = store.contact_info()
             if not settings["enabled"] or channel is None:
                 return counts
             reminders = store._all("""
@@ -1083,6 +1111,8 @@ class Engine:
             message = (f"Olá{', ' + first if first else ''}! Lembrete da {company}: {item['label']} com "
                        f"{item['professional']} em {local_day(item['starts_at'])} às {local_time(item['starts_at'])}. "
                        "Responda SIM para confirmar ou escreva aqui se precisar remarcar.")
+            if location_lines(info):
+                message += "\n\n" + "\n".join(location_lines(info))
             if self._notify_one(tenant_id, channel, item["phone"], first, message, f"lembrete:{item['id']}",
                                 reminded=item["id"]):
                 counts["lembrete"] += 1

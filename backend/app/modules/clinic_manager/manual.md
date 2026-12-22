@@ -11,6 +11,7 @@ O Clinic Manager é a ferramenta da clínica no portal da FuturaNext. As abas fi
 - O aviso "Anamnese pendente" indica que o procedimento exige ficha de saúde válida e o cliente ainda não tem.
 - No painel do atendimento (agendado, confirmado, em andamento ou concluído), o botão "Abrir comanda" abre a comanda dele. Não é preciso registrar a chegada antes. Ao fechar a comanda, o atendimento que já começou fica concluído automaticamente.
 - No painel de um atendimento agendado (ainda não confirmado e futuro), "Confirmação pelo WhatsApp" traz a mensagem de confirmação pronta, com emojis, que pode ser editada antes de clicar em "Enviar confirmação". Vale também para clientes sem autorização de WhatsApp no cadastro, mas não para quem respondeu SAIR. A conversa passa para a equipe (etiqueta "Atendimento humano"): a resposta do cliente aparece em WhatsApp › Conversas e a equipe clica em "Confirmar" na agenda. O lembrete automático não é enviado de novo para esse atendimento.
+- Dados da clínica (só o administrador): em Configurações, "Dados da clínica" guarda endereço, link do Google Maps (no Maps, abra a clínica, toque em "Compartilhar" e copie o link), como chegar, telefone, Instagram, site e e-mail. O endereço e o link do Maps vão na mensagem de confirmação e no lembrete do WhatsApp, e o atendente virtual usa esses dados para responder aos clientes sobre endereço e contatos.
 - Vários procedimentos no mesmo atendimento: depois de agendar, clique em "+ Adicionar outro procedimento a este atendimento" no painel "Novo agendamento". O cliente continua o mesmo; escolha o procedimento e a profissional (pode ser outra). Os horários começam no fim do anterior; marque "Mostrar o dia todo" para outro horário, inclusive ao mesmo tempo com outra profissional. Cada procedimento aparece na agenda da sua profissional, com o selo "N procedimentos", e a comanda é uma só: "Abrir comanda" em qualquer um deles traz todos os procedimentos. Ao fechar a comanda, todos ficam concluídos.
 
 ## Clientes
@@ -58,7 +59,7 @@ O Clinic Manager é a ferramenta da clínica no portal da FuturaNext. As abas fi
 - Procedimentos: duração, preço, sala obrigatória, equipamento, sessões recomendadas, intervalo, exigência de anamnese, preparo e cuidados, e se aparece no agendamento pelo WhatsApp. A lista tem busca por nome ou categoria e mostra 10 por página (25, 50 ou todos), com Anterior/Próxima. No novo agendamento, digite parte do nome do procedimento para achá-lo.
 - Equipe e expediente: profissionais (especialidade, registro no conselho, comissão, usuário do portal) e horários por dia da semana.
 - Salas e equipamentos: unidades, salas e equipamentos com próxima manutenção.
-- Configurações: antecedência mínima, horizonte da agenda, prazo de cancelamento, intervalo entre horários, modelos de anamnese e e-mails enviados.
+- Configurações: antecedência mínima, horizonte da agenda, prazo de cancelamento, intervalo entre horários, dados da clínica (endereço, Google Maps, contatos), modelos de anamnese e e-mails enviados.
 
 ## Cadastrar ou agendar pelo chat (administrador)
 - No chat de ajuda, o administrador escolhe "Cadastrar ou agendar" e escreve, grava um áudio ou envia uma foto. O chat prepara formulários (profissional, procedimento, produto, cliente, agendamento ou cancelamento) e só grava ao clicar em "Confirmar".

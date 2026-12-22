@@ -169,6 +169,13 @@ Pedido de 21/12/2026 (opção B: reservar a agenda de cada profissional, não s�
 - A confirmação pelo WhatsApp lista todos os procedimentos do atendimento, com hora e profissional. O e-mail de confirmação continua saindo por horário.
 - Reversão: `alembic downgrade 0038_clinic_confirmation` (os horários ficam como atendimentos separados). Teste: `test_several_procedures_in_one_visit_share_one_sale`.
 
+### Dados da clínica: endereço, Google Maps e contatos (22/12/2026, `0040_clinic_contact`)
+
+Pedido de 22/12/2026. Em Configurações, o administrador da clínica preenche "Dados da clínica": endereço, link do Google Maps, como chegar (referência, estacionamento), telefone, Instagram, site e e-mail (`PUT /clinic/settings/contact`; a visão geral devolve `contact`). Os dados são da empresa, não de clientes, e ficam no Clinic Manager (colunas novas em `clinic_manager.settings`, sem mexer no perfil da plataforma nem no Barber Manager).
+- Validação: o link do Maps precisa ser `https://` de um domínio do Google (`maps.app.goo.gl`, `goo.gl`, `google.*`, `g.page`); o Instagram é guardado como `@perfil` (aceita o link do perfil); site sem `https://` ganha o prefixo; e-mail em minúsculas.
+- Uso: endereço (📍) e link do Maps (🗺️ Como chegar) entram na mensagem de confirmação enviada pela equipe e no lembrete automático (`location_lines`); o atendente virtual recebe todos os dados no bloco "DADOS DA CLÍNICA" (`contact_block`) e só informa endereço e contatos que estão ali. O e-mail de confirmação continua usando o endereço da unidade.
+- Reversão: `alembic downgrade 0039_clinic_appointment_groups`. Teste: `test_admin_saves_clinic_contact_for_messages_and_bot` (e o link do Maps em `test_reminder_is_sent_once` e `test_team_sends_appointment_confirmation`).
+
 ## 7. Sugestões futuras (não implementadas)
 
 - Módulo compartilhado de agenda (`agenda_models.AgendaSlug`) ainda aceita `clinica`; pode ser restringido a `barbearia` numa mudança separada do Barber Manager, se o responsável quiser.
